@@ -81,9 +81,9 @@ scr.cfg.update_check.value = True
 scr["actions"].actions["menu"]()
 menu = session.dialogs[-1]
 check(isinstance(menu, PluginMenu) and menu.unskinned == [], "MENU opens the plugin menu")
-check(menu["list"].list[1][0] == "update" and ("Update plugin to %s" % NEW) == menu["list"].list[1][2][1]["text"],
+check(menu["list"].list[2][0] == "update" and ("Update plugin to %s" % NEW) == menu["list"].list[2][2][1]["text"],
       "menu offers the new version")
-menu["list"].moveToIndex(1)
+menu["list"].moveToIndex(2)
 menu["actions"].actions["ok"]()
 box = session.dialogs[-1]
 check(type(box).__name__ == "MessageBox" and NEW in box.text and "Faster loading" in box.text, "asks before updating")
@@ -111,7 +111,7 @@ check("Couldn't check for updates" in session.dialogs[-1].text and "installer.sh
       "error explained, with the telnet command")
 scr["actions"].actions["menu"]()
 menu = session.dialogs[-1]
-menu["list"].moveToIndex(3)
+menu["list"].moveToIndex(4)
 menu["actions"].actions["ok"]()
 check("by reali22" in session.dialogs[-1].text and "github.com/Ahmed-Mohammed-Abbas/SimplyScores" in session.dialogs[-1].text
       and "installer.sh -O - | /bin/sh" in session.dialogs[-1].text, "About shows the GitHub page and telnet command")

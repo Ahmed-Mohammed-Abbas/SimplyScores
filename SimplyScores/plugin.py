@@ -37,6 +37,7 @@ _cfg.show_hashtags = ConfigYesNo(default=True)
 _cfg.landscape_clean = ConfigYesNo(default=True)
 _cfg.arabic_fix = ConfigYesNo(default=False)
 _cfg.update_check = ConfigYesNo(default=True)
+_cfg.goal_alerts = ConfigYesNo(default=True)
 _cfg.league_index = ConfigInteger(default=0, limits=(0, 99))
 
 

@@ -17,7 +17,8 @@ from Screens.MessageBox import MessageBox
 from Screens.Screen import Screen
 from Tools.LoadPixmap import LoadPixmap
 
-from . import api_scores, transcode
+from . import api_scores, matchclips, transcode
+from .scorewatch import ScoreWatch, goal_text
 from .core import ChannelStore, fix_bidi, fmt_count, fmt_duration, is_rtl, log, playlog, time_ago
 from .feed import ALL, FeedManager
 from .proxy import StreamProxy
@@ -27,7 +28,7 @@ from .gui import (ACTION_WIDGETS, CENTER, FEED_SKIN, ICONS, LEFT, MCList, P, POS
                   set_rtl)
 from .images import HAVE_PIL, ImageCache
 
-LABELS = ("card_scores", "score_tag", "score_title", "score_page", "card_post", "author", "meta",
+LABELS = ("goal_toast", "card_scores", "score_tag", "score_title", "score_page", "card_post", "author", "meta",
           "badge", "caption", "tags", "music", "tab_cur", "tab_line", "tab_side", "pill",
           "center_msg", "likes", "comments", "shares", "views", "position", "credit", "card_next",
           "next_title", "status", "card_keys", "key_red_dot", "key_red", "key_green_dot",
@@ -37,6 +38,7 @@ PIXMAPS = ("cover", "avatar", "follow_icon", "like_icon", "comment_icon", "share
            "views_icon", "disc_icon", "music_icon", "pause_icon", "nav_up", "nav_down", "nav_left",
            "nav_right")
 UPNEXT_ROWS = 2
+MATCH_FRESH = 120             # match highlights: channels re-read when older than this (s)
 # pop-ups of the image's InfoBar that must not cover the feed (seek bar, PVR/timeshift state)
 OVERLAY_RE = re.compile(r"pvrstate|seekstate|seekbar|seek_?popup|timeshiftstate|ptsseek|infobarseek|movieplayerstate",
                         re.I)
@@ -105,6 +107,12 @@ class SimplyScoresFeed(Screen):
         self.player_at_open = None
         self.update_available = None   # newer version found on GitHub
         self.updater = None
+        self.match = None              # match highlights: only the clips of this match
+        self.match_refreshed = 0.0
+        self.watch = ScoreWatch()      # all leagues: goal alerts + match list
+        self.watching = False
+        self.want_picker = False
+        self.goal_queue = []
 
         for name in LABELS:
             self[name] = Label("")
@@ -116,10 +124,11 @@ class SimplyScoresFeed(Screen):
 
         self["actions"] = ActionMap(
             ["OkCancelActions", "DirectionActions", "ColorActions", "MenuActions",
-             "EPGSelectActions", "InfobarSeekActions"],
+             "EPGSelectActions", "InfobarSeekActions", "NumberActions"],
             {
                 "ok": self.togglePause,
-                "cancel": self.close,
+                "cancel": self.keyExit,
+                "0": self.openMatches,
                 "up": self.prevVideo,
                 "down": self.nextVideo,
                 "nextBouquet": self.prevVideo,
@@ -154,8 +163,11 @@ class SimplyScoresFeed(Screen):
         self.msgTimer = Timer(self.hideMessage)
         self.imageTimer = Timer(self.applyImages)
         self.skipTimer = Timer(self.autoSkip)
+        self.watchTimer = Timer(self.checkScores)
+        self.goalTimer = Timer(self.nextGoal)
         self.timers = (self.playTimer, self.tickTimer, self.scoreTimer, self.pageTimer,
-                       self.refreshTimer, self.msgTimer, self.imageTimer, self.skipTimer)
+                       self.refreshTimer, self.msgTimer, self.imageTimer, self.skipTimer,
+                       self.watchTimer, self.goalTimer)
 
         self.lastservice = self._currentService()
         self.onLayoutFinish.append(self.start)
@@ -191,7 +203,7 @@ class SimplyScoresFeed(Screen):
         self["key_green"].setText("Next league")
         self["key_yellow"].setText("Video list")
         self["key_blue"].setText("Channels")
-        self["key_hint"].setText("OK pause    INFO clean    MENU setup")
+        self["key_hint"].setText("OK pause   0 matches   INFO clean   MENU")
         from . import AUTHOR, VERSION
         self["credit"].setText("SimplyScores v%s · by %s" % (VERSION, AUTHOR))
         self["nav_up_txt"].setText("Previous video (newer)")
@@ -216,6 +228,8 @@ class SimplyScoresFeed(Screen):
         self.autoUpdateCheck()
         self.tickTimer.start(500, False)
         self.loadScores()
+        self["goal_toast"].hide()
+        self.checkScores()
 
     def cleanup(self):
         self.alive = False
@@ -247,6 +261,10 @@ class SimplyScoresFeed(Screen):
         self.updateTabs()
 
     def updateTabs(self):
+        if self.match:
+            self["tab_cur"].setText(matchclips.title(self.match)[:40])
+            self["tab_side"].setText("Match highlights   -   EXIT or < >: back to your tabs")
+            return
         n = len(self.tabs)
         self["tab_cur"].setText(self.tabs[self.tab][1])
         if n > 1:
@@ -271,8 +289,11 @@ class SimplyScoresFeed(Screen):
     def rebuild(self, reset=False):
         cur = self.current()
         key = self.tabs[self.tab][0] if self.tabs else ALL
-        self.clips = self.feed.merged(self.tabUsers(), int(self.cfg.max_age.value),
-                                      preferred=self.store.preferred() if key == ALL else ())
+        if self.match:
+            self.clips = matchclips.match_clips(self.feed.merged(self.store.usernames(), 0), self.match)
+        else:
+            self.clips = self.feed.merged(self.tabUsers(), int(self.cfg.max_age.value),
+                                          preferred=self.store.preferred() if key == ALL else ())
         replay = False
         if reset or cur is None:
             self.index = 0
@@ -747,7 +768,109 @@ class SimplyScoresFeed(Screen):
             return
         self.move(-1)
 
+    # ------------------------------------------------------------------ match highlights
+    def keyExit(self):
+        if self.match:
+            self.clearMatch()
+        else:
+            self.close()
+
+    def openMatches(self):
+        if not self.watch.loaded:
+            self.want_picker = True
+            self.showMessage("Loading matches...", 0)
+            self.checkScores()
+            return
+        from .ui_matches import MatchPicker
+        codes = [lg["code"] for lg in self.store.leagues]
+        matches = self.watch.recent(codes)
+        videos = self.feed.merged(self.store.usernames(), 0)
+        self.session.openWithCallback(self.matchChosen, MatchPicker, matches,
+                                      lambda m: matchclips.match_clips(videos, m))
+
+    def matchChosen(self, match):
+        if not self.alive or not match:
+            return
+        clips = matchclips.match_clips(self.feed.merged(self.store.usernames(), 0), match)
+        if not clips:
+            self.showMessage("No clips of %s yet.\nSummaries usually appear soon after the final whistle."
+                             % matchclips.title(match), 5000)
+            return
+        self.match = match
+        self.jump_top = False
+        self.updateTabs()
+        self.rebuild(reset=True)
+        self.hideMessage()
+        self.schedulePlay(300)
+        self.refreshMatch()
+
+    def refreshMatch(self):
+        """Fetch the channels again when their videos are older than two minutes, so the newest
+        uploads about the match (goals of a live match, fresh summaries) come in at the top."""
+        self.match_refreshed = time.time()
+        self.startRefresh(max_age=MATCH_FRESH)
+
+    def clearMatch(self):
+        self.match = None
+        self.updateTabs()
+        self.rebuild(reset=True)
+        if self.clips:
+            self.schedulePlay(300)
+
+    # ------------------------------------------------------------------ all leagues: goal alerts
+    def checkScores(self):
+        if not self.alive or self.watching or not self.store.leagues:
+            return
+        self.watching = True
+        leagues = [dict(lg) for lg in self.store.leagues]
+
+        def work():
+            try:
+                goals = self.watch.fetch(leagues)
+            except Exception as e:
+                log("score watch failed:", e)
+                goals = []
+            in_gui(self._scoresChecked, goals)
+        t = threading.Thread(target=work)
+        t.daemon = True
+        t.start()
+
+    def _scoresChecked(self, goals):
+        self.watching = False
+        if not self.alive:
+            return
+        self.watchTimer.start(self.watch.next_check() * 1000, True)
+        if self.match:
+            fresh = self.watch.find(self.match["id"])
+            if fresh:
+                self.match = fresh                       # new score in the tab title
+                self.updateTabs()
+            if self.match["state"] == "in" and time.time() - self.match_refreshed >= MATCH_FRESH:
+                self.refreshMatch()                      # live: new clips every couple of minutes
+        if self.cfg.goal_alerts.value and goals:
+            self.goal_queue.extend(goals)
+            if not self["goal_toast"].visible:
+                self.nextGoal()
+        if self.want_picker:
+            self.want_picker = False
+            self.hideMessage()
+            self.openMatches()
+
+    def nextGoal(self):
+        if not self.alive:
+            return
+        if not self.goal_queue:
+            self["goal_toast"].hide()
+            return
+        goal = self.goal_queue.pop(0)
+        self["goal_toast"].setText(goal_text(goal))
+        self["goal_toast"].show()
+        self.goalTimer.start(10000, True)
+
     def switchTab(self, delta):
+        if self.match:
+            self.clearMatch()
+            return
         if len(self.tabs) < 2:
             return
         self.jump_top = False
@@ -1052,7 +1175,9 @@ class SimplyScoresFeed(Screen):
     def menuChosen(self, key):
         if not self.alive or not key:
             return
-        if key == "settings":
+        if key == "matches":
+            self.openMatches()
+        elif key == "settings":
             self.openSettings()
         elif key == "update":
             self.startUpdate(self.update_available)

@@ -32,6 +32,17 @@ def _team_name(competitor):
                       or team.get("abbreviation") or "?")
 
 
+def _team_names(competitor):
+    """Every name ESPN gives a team (for finding its clips): full, short, abbreviation..."""
+    team = competitor.get("team") or {}
+    names = []
+    for key in ("displayName", "shortDisplayName", "name", "location", "abbreviation"):
+        value = clean_text(team.get(key) or "")
+        if value and value not in names:
+            names.append(value)
+    return names
+
+
 def parse_scoreboard(data):
     league = ""
     leagues = data.get("leagues") or []
@@ -71,6 +82,8 @@ def parse_scoreboard(data):
             "detail": stype.get("shortDetail") or "",
             "clock": status.get("displayClock") or "",
             "kickoff": _epoch(ev.get("date") or comp.get("date")),
+            "home_names": _team_names(home),
+            "away_names": _team_names(away),
             "goals": goals,
         })
     order = {"in": 0, "post": 1, "pre": 2}

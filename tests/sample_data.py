@@ -114,7 +114,9 @@ def _event(eid, home, away, hs, as_, state, detail, kickoff, goals=()):
                 "details": details}]}
 
 
-def espn(url):
+def espn(url, override=None):
+    if override is not None:
+        return {"leagues": [{"name": "UEFA Champions League"}], "events": override}
     events = [
         _event("1", "Real Madrid", "Juventus", "2", "1", "post", "FT", NOW - 20 * H,
                [("Mbappé", "23'", "home"), ("Vlahović", "40'", "away"), ("Vinícius Jr.", "78'", "home")]),

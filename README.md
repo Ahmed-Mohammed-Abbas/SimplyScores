@@ -1,4 +1,4 @@
-# SimplyScores 1.0 — TikTok-style football feed for Enigma2
+# SimplyScores 1.1 — TikTok-style football feed for Enigma2
 
 **Author: reali22**
 
@@ -15,8 +15,8 @@ from this repository, or updates an older one, then restarts the GUI:
 wget -q --no-check-certificate https://raw.githubusercontent.com/Ahmed-Mohammed-Abbas/SimplyScores/main/installer.sh -O - | /bin/sh
 ```
 
-**By hand:** copy `ipk/enigma2-plugin-extensions-simplyscores_1.0_all.ipk` to `/tmp` on the box
-and run `opkg install /tmp/enigma2-plugin-extensions-simplyscores_1.0_all.ipk`, then restart
+**By hand:** copy `ipk/enigma2-plugin-extensions-simplyscores_1.1_all.ipk` to `/tmp` on the box
+and run `opkg install /tmp/enigma2-plugin-extensions-simplyscores_1.1_all.ipk`, then restart
 the GUI. Your channel list is kept on updates.
 
 Open **SimplyScores** from the Plugins menu or the BLUE/Extensions menu.
@@ -52,8 +52,22 @@ name a package that exists in `ipk/`.
 | GREEN | next league in the scores panel |
 | YELLOW | video list of the current tab — OK jumps to a clip |
 | BLUE | channel manager |
-| MENU | menu: settings, update plugin, connection test, about |
+| 0 | match highlights: pick a match, watch only its clips |
+| MENU | menu: match highlights, settings, update plugin, connection test, about |
 | EXIT | close and return to live TV |
+
+## Match highlights and goal alerts (new in 1.1)
+
+- **Match highlights:** press **0** (or MENU > *Match highlights*). The list shows the live and
+  recent matches of your leagues with how many clips each has. Pick one and the feed plays only
+  that match's clips, **newest first**, so goals of a live match and fresh summaries lead. A clip
+  belongs to the match when its caption or hashtags name both teams (English, Arabic and other
+  spellings of the big clubs, `#RealMadrid`, `RMA 2-1 BAR`...), or one of them right after the
+  match. While the match is live, the channels are read again every couple of minutes: new
+  clips appear at the top and the tab follows the score. EXIT or ◄ ► goes back to your tabs.
+- **Goal alerts:** while you watch, a pink pop-up shows each goal in a live match of your leagues
+  with the new score and the scorer (checked every minute while a match is live). Switch it off in
+  MENU > Settings > *Goal alerts while watching*.
 
 ## Preferred channels (first in For You)
 
@@ -220,6 +234,8 @@ result is also written to `/tmp/simplyscores/playback.txt`.
   audiofix.py    MP4 header reader + HE-AAC sound fix
   transcode.py   optional ffmpeg conversion (MP2 sound, MPEG-TS)
   webpage.py     channel page for phones/PCs
+  matchclips.py  finds the clips of a match     scorewatch.py  all leagues: goal alerts
+  ui_matches.py  match list
   updater.py     update check and download from GitHub   ui_update.py  MENU and update screens
   core.py        HTTP, text helpers, channel store
 /etc/enigma2/simplyscores.json   your channels (+ cached secUid), leagues, last visit,
@@ -229,7 +245,7 @@ result is also written to `/tmp/simplyscores/playback.txt`.
 Source extras: `tools/make_icons.py` (redraws the icons, including the menu icon),
 `tools/build_ipk.py` (rebuilds the .ipk), `tests/` (a simulated Enigma2 session against a fake
 internet with a blocked TikWM, TikTok's bot check, share links and a cookie-checking CDN:
-`python3 tests/test_all.py out`, `test_audio_web.py`, `test_channels.py`, `test_preferred.py`, `test_update.py`).
+`python3 tests/test_all.py out`, `test_audio_web.py`, `test_channels.py`, `test_preferred.py`, `test_update.py`, `test_matches.py`).
 
 ## Credits
 

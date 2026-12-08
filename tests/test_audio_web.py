@@ -34,7 +34,15 @@ fast, slow = os.path.join(work, "fast.mp4"), os.path.join(work, "slow.mp4")
 subprocess.check_call(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=576x1024:rate=25:duration=3",
                        "-f", "lavfi", "-i", "sine=frequency=440:duration=3", "-c:v", "libx264", "-preset", "ultrafast",
                        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", fast])
-subprocess.check_call(["ffmpeg", "-v", "error", "-y", "-i", fast, "-c", "copy", slow])
+# the same clip with its header (moov) at the end, as many uploads are; built by moving the
+# boxes, since ffmpeg versions differ in where a plain remux puts the header
+_boxes = {name: (start, end) for name, start, _, end in audiofix.iter_boxes(open(fast, "rb").read(), 0,
+                                                                              os.path.getsize(fast))}
+_data = open(fast, "rb").read()
+with open(slow, "wb") as _f:
+    for _name in (b"ftyp", b"free", b"mdat", b"moov"):
+        if _name in _boxes:
+            _f.write(_data[_boxes[_name][0]:_boxes[_name][1]])
 HE_V2 = bytes.fromhex("eb8a0800")        # AOT 29 (HE-AACv2), core 22050 Hz mono, SBR to 44100 Hz
 
 

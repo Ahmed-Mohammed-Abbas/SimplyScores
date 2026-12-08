@@ -347,7 +347,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, data, "text/plain") if data is not None else self.reply(404, b"404: Not Found")
 
         if path.startswith("/espn/"):
-            return self.json(sample_data.espn(path))
+            return self.json(sample_data.espn(path, getattr(WORLD, "espn_events", None)))
         if path.startswith("/img/"):
             return self.reply(200, sample_data.image_bytes(path), "image/jpeg")
         self.reply(404)

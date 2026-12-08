@@ -544,6 +544,7 @@ class SettingsScreen(ConfigListScreen, Screen):
             getConfigListEntry("Show hashtags", cfg.show_hashtags),
             getConfigListEntry("Hide side panels for landscape videos", cfg.landscape_clean),
             getConfigListEntry("Fix Arabic text (only if letters look broken)", cfg.arabic_fix),
+            getConfigListEntry("Goal alerts while watching", cfg.goal_alerts),
             getConfigListEntry("Check GitHub for plugin updates once a day", cfg.update_check),
         ]
         ConfigListScreen.__init__(self, entries, session=session)

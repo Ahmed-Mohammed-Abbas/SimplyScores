@@ -416,12 +416,12 @@ check([c["username"] for c in saved["tiktok_channels"]][-1] == "cbssportsgolazo"
 
 acts["menu"]()
 menu = session.dialogs[-1]
-check(type(menu).__name__ == "PluginMenu" and [r[0] for r in menu["list"].list] == ["settings", "update", "test", "about"],
-      "MENU = plugin menu: settings, update, connection test, about")
-menu["list"].moveToIndex(0)
+check(type(menu).__name__ == "PluginMenu" and [r[0] for r in menu["list"].list] == ["matches", "settings", "update", "test", "about"],
+      "MENU = plugin menu: match highlights, settings, update, connection test, about")
+menu["list"].moveToIndex(1)
 menu["actions"].actions["ok"]()
 st = session.dialogs[-1]
-check(isinstance(st, SettingsScreen) and len(st["config"].list) == 14 and st["config"].list[0][1] is cfg.source,
+check(isinstance(st, SettingsScreen) and len(st["config"].list) == 15 and st["config"].list[0][1] is cfg.source,
       "menu > settings, video source first")
 st["setup_actions"].actions["yellow"]()
 diag = session.dialogs[-1]

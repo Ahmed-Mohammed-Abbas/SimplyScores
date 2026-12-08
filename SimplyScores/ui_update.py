@@ -36,7 +36,9 @@ class PluginMenu(Screen):
             upd = ("Update plugin to %s" % self.update, "A new version is on GitHub. OK downloads and installs it.")
         else:
             upd = ("Update plugin", "Checks GitHub for a newer version and installs it")
-        return [("settings", "SET", 0x25F4EE, "Settings", "Video source, player, codec, sound, time range..."),
+        return [("matches", "0", 0xFE2C55, "Match highlights",
+                 "Pick a match: the feed shows only the clips of that match (key 0)"),
+                ("settings", "SET", 0x25F4EE, "Settings", "Video source, player, codec, sound, time range..."),
                 ("update", "NEW" if self.update else "UPD", 0xFE2C55, upd[0], upd[1]),
                 ("test", "TEST", 0x25F4EE, "Connection test", "What every server answers this box"),
                 ("about", "INFO", 0x9A9A9A, "About and telnet update",
