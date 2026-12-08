@@ -305,7 +305,7 @@ class SimplyScoresFeed(Screen):
             clips = matchclips.match_clips(self.feed.merged(self.store.usernames(), 0), self.match)
         else:
             clips = self.feed.merged(self.tabUsers(), int(self.cfg.max_age.value))
-        self.clips = self.shown(clips, several=bool(self.match) or key == ALL,
+        self.clips = self.visibleClips(clips, several=bool(self.match) or key == ALL,
                                 preferred=self.store.preferred() if key == ALL and not self.match else (),
                                 keep_id=cur["id"] if cur else None)
         replay = False
@@ -322,7 +322,7 @@ class SimplyScoresFeed(Screen):
         if replay:
             self.schedulePlay()
 
-    def shown(self, clips, several, preferred=(), keep_id=None):
+    def visibleClips(self, clips, several, preferred=(), keep_id=None):
         """The clips the viewer gets: filters, one of each repeated clip, watched ones hidden
         if asked; newest first, preferred channels first (For You)."""
         cfg = self.cfg

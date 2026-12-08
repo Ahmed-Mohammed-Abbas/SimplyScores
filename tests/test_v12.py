@@ -256,4 +256,18 @@ from SimplyScores.i18n import AR  # noqa: E402
 check(all([x.replace(".0", "") for x in slot.findall(k)] == [x.replace(".0", "") for x in slot.findall(t)]
           for k, t in AR.items()), "Arabic templates match their English ones")
 
+# no plugin screen may reuse a name Enigma2's own Screen keeps (the 1.2 crash: "shown")
+import inspect  # noqa: E402
+from SimplyScores import ui_feed, ui_manage, ui_matches, ui_update  # noqa: E402
+RESERVED = {"shown", "already_shown", "stand_alone", "keyboardMode", "instance", "desktop", "parent",
+            "renderer", "summaries", "helpList", "screenPath", "active_components", "execing",
+            "show", "hide", "close", "doClose", "execBegin", "execEnd", "applySkin", "createGUIScreen",
+            "setTitle", "getTitle", "addSummary", "removeSummary", "setFocus", "layoutFinished"}
+clash = []
+for mod in (ui_feed, ui_manage, ui_matches, ui_update):
+    for name, cls in inspect.getmembers(mod, inspect.isclass):
+        if cls.__module__ == mod.__name__ and issubclass(cls, dict):
+            clash += ["%s.%s" % (name, a) for a in vars(cls) if a in RESERVED]
+check(not clash, "no plugin screen hides an Enigma2 Screen attribute (%s)" % clash)
+
 print("All %d 1.2 checks passed." % len(passed))
