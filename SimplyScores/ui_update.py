@@ -10,6 +10,7 @@ from Components.Label import Label
 from Screens.MessageBox import MessageBox
 from Screens.Screen import Screen
 
+from .i18n import _
 from . import updater
 from .core import log
 from .gui import ADD_SKIN, CENTER, LEFT, MCList, T
@@ -25,24 +26,24 @@ class PluginMenu(Screen):
         self.version = version
         self.update = update
         self["title"] = Label("SimplyScores %s" % version)
-        self["subtitle"] = Label("Football summaries from TikTok, newest first.   By reali22")
+        self["subtitle"] = Label(_("Football summaries from TikTok, newest first.   By reali22"))
         self["list"] = MCList((30, 22), 76)
-        self["hint"] = Label("OK open   EXIT back")
+        self["hint"] = Label(_("OK open   EXIT back"))
         self["actions"] = ActionMap(["OkCancelActions"], {"ok": self.choose, "cancel": self.cancel}, -1)
         self.onLayoutFinish.append(self.fill)
 
     def rows(self):
         if self.update:
-            upd = ("Update plugin to %s" % self.update, "A new version is on GitHub. OK downloads and installs it.")
+            upd = (_("Update plugin to %s") % self.update, _("A new version is on GitHub. OK downloads and installs it."))
         else:
-            upd = ("Update plugin", "Checks GitHub for a newer version and installs it")
-        return [("matches", "0", 0xFE2C55, "Match highlights",
-                 "Pick a match: the feed shows only the clips of that match (key 0)"),
-                ("settings", "SET", 0x25F4EE, "Settings", "Video source, player, codec, sound, time range..."),
-                ("update", "NEW" if self.update else "UPD", 0xFE2C55, upd[0], upd[1]),
-                ("test", "TEST", 0x25F4EE, "Connection test", "What every server answers this box"),
-                ("about", "INFO", 0x9A9A9A, "About and telnet update",
-                 "Version, GitHub page and the telnet install command")]
+            upd = (_("Update plugin"), _("Checks GitHub for a newer version and installs it"))
+        return [("matches", "0", 0xFE2C55, _("Match highlights"),
+                 _("Pick a match: the feed shows only the clips of that match (key 0)")),
+                ("settings", "SET", 0x25F4EE, _("Settings"), _("Video source, player, codec, sound, time range...")),
+                ("update", _("NEW") if self.update else "UPD", 0xFE2C55, upd[0], upd[1]),
+                ("test", "TEST", 0x25F4EE, _("Connection test"), _("What every server answers this box")),
+                ("about", "INFO", 0x9A9A9A, _("About and telnet update"),
+                 _("Version, GitHub page and the telnet install command"))]
 
     def fill(self):
         self["list"].setList([[key, T(10, 0, 100, 76, 1, CENTER, tag, color),
@@ -84,7 +85,7 @@ class UpdateFlow(object):
         if latest:
             self._checked(latest, notes, None)
             return
-        self.say("Checking GitHub for updates...")
+        self.say(_("Checking GitHub for updates..."))
         self._thread(self._check)
 
     def _check(self):
@@ -97,26 +98,26 @@ class UpdateFlow(object):
 
     def _checked(self, latest, notes, err):
         if err:
-            self._fail("Couldn't check for updates:\n%s" % err)
+            self._fail(_("Couldn't check for updates:\n%s") % err)
             return
         if not updater.is_newer(latest, self.version):
-            self.say("SimplyScores %s is the latest version" % self.version)
-            self.session.open(MessageBox, "You have the latest version (%s)." % self.version,
+            self.say(_("SimplyScores %s is the latest version") % self.version)
+            self.session.open(MessageBox, _("You have the latest version (%s).") % self.version,
                               MessageBox.TYPE_INFO, timeout=8)
             self._end()
             return
-        text = "SimplyScores %s is available (you have %s)." % (latest, self.version)
+        text = _("SimplyScores %s is available (you have %s).") % (latest, self.version)
         if notes:
             text += "\n\n" + notes[:600]
         self.session.openWithCallback(lambda yes: self._confirmed(yes, latest), MessageBox,
-                                      text + "\n\nDownload and install it now?", MessageBox.TYPE_YESNO)
+                                      text + _("\n\nDownload and install it now?"), MessageBox.TYPE_YESNO)
 
     # -- download + install
     def _confirmed(self, yes, latest):
         if not yes:
             self._end()
             return
-        self.say("Downloading SimplyScores %s..." % latest)
+        self.say(_("Downloading SimplyScores %s...") % latest)
         self._thread(self._download, latest)
 
     def _download(self, latest):
@@ -128,12 +129,12 @@ class UpdateFlow(object):
 
     def _downloaded(self, latest, path, err):
         if err:
-            self._fail("Couldn't download the update:\n%s" % err)
+            self._fail(_("Couldn't download the update:\n%s") % err)
             return
         self.path = path
         from Screens.Console import Console
         self.session.openWithCallback(lambda *a: self._installed(latest), Console,
-                                      title="Installing SimplyScores %s" % latest,
+                                      title=_("Installing SimplyScores %s") % latest,
                                       cmdlist=[updater.install_command(path)])
 
     def _installed(self, latest):
@@ -142,9 +143,9 @@ class UpdateFlow(object):
                 os.remove(self.path)
         except OSError:
             pass
-        self.say("SimplyScores %s installed - restart the GUI to use it" % latest)
+        self.say(_("SimplyScores %s installed - restart the GUI to use it") % latest)
         self.session.openWithCallback(self._restart, MessageBox,
-                                      "SimplyScores %s is installed.\nRestart the GUI now to start using it?"
+                                      _("SimplyScores %s is installed.\nRestart the GUI now to start using it?")
                                       % latest, MessageBox.TYPE_YESNO)
 
     def _restart(self, yes):
@@ -156,7 +157,7 @@ class UpdateFlow(object):
     def _fail(self, text):
         log(text.replace("\n", " "))
         self.say(text.split("\n")[0])
-        self.session.open(MessageBox, text + "\n\nYou can also update by telnet:\n" + updater.telnet_command(),
+        self.session.open(MessageBox, text + _("\n\nYou can also update by telnet:\n") + updater.telnet_command(),
                           MessageBox.TYPE_ERROR)
         self._end()
 

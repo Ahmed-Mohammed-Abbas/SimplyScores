@@ -4,6 +4,7 @@ import time
 
 from . import api_scores
 from .core import log
+from .i18n import _
 
 LIVE_EVERY = 60            # seconds between checks while a match is live or about to start
 IDLE_EVERY = 600           # otherwise
@@ -82,6 +83,18 @@ class ScoreWatch(object):
     def next_check(self):
         return LIVE_EVERY if self.live() else IDLE_EVERY
 
+    def upcoming(self, codes, now=None, days=7):
+        """Matches not started yet, soonest first."""
+        now = now or time.time()
+        out, seen = [], set()
+        for code in codes:
+            for m in (self.data.get(code) or {}).get("matches") or []:
+                if m["id"] not in seen and m["state"] == "pre" and now - 600 < (m["kickoff"] or 0) < now + days * 86400:
+                    seen.add(m["id"])
+                    out.append(m)
+        out.sort(key=lambda m: m["kickoff"])
+        return out
+
     def recent(self, codes, now=None, days=4):
         """Live and finished matches of the last few days, live first, then newest kick-off."""
         now = now or time.time()
@@ -100,6 +113,6 @@ class ScoreWatch(object):
 def goal_text(goal):
     m = goal["match"]
     team = m["home"] if goal["side"] == "home" else m["away"]
-    line = "GOAL!  %s %s - %s %s" % (m["home"], m["hs"], m["as"], m["away"])
+    line = _("GOAL!  %s %s - %s %s") % (m["home"], m["hs"], m["as"], m["away"])
     who = " ".join(x for x in (goal.get("scorer"), goal.get("minute")) if x)
     return "%s\n%s%s  ·  %s" % (line, team, (": " + who) if who else "", m.get("league_short") or goal["league"])

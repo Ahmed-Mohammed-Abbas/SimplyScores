@@ -9,6 +9,7 @@ import re
 import time
 
 from .core import clean_text, http_get_json
+from .i18n import _
 
 URL = "https://site.api.espn.com/apis/site/v2/sports/soccer/%s/scoreboard"
 HEADERS = {"Referer": "https://www.espn.com/", "Origin": "https://www.espn.com"}
@@ -97,12 +98,69 @@ def scoreboard(code):
     return parse_scoreboard(http_get_json(URL % code, headers=HEADERS, timeout=12))
 
 
+STANDINGS_URL = "https://site.api.espn.com/apis/v2/sports/soccer/%s/standings"
+
+
+def _stat(entry, *names):
+    for stat in entry.get("stats") or []:
+        if stat.get("name") in names or stat.get("type") in names:
+            value = stat.get("value")
+            if value is None:
+                value = stat.get("displayValue")
+            try:
+                return int(float(value))
+            except (TypeError, ValueError):
+                pass
+    return 0
+
+
+def parse_standings(data):
+    """[{"name": group or league, "rows": [{"rank", "team", "played", "gd", "points"}]}]"""
+    groups = []
+
+    def walk(node, name):
+        entries = (node.get("standings") or {}).get("entries") or []
+        if entries:
+            rows = []
+            for e in entries:
+                team = e.get("team") or {}
+                rows.append({"rank": _stat(e, "rank"), "played": _stat(e, "gamesPlayed"),
+                             "gd": _stat(e, "pointDifferential", "goalDifference"),
+                             "points": _stat(e, "points"),
+                             "team": clean_text(team.get("shortDisplayName") or team.get("displayName")
+                                                or team.get("abbreviation") or "?")})
+            rows.sort(key=lambda r: (r["rank"] or 999, -r["points"]))
+            for i, r in enumerate(rows):
+                r["rank"] = r["rank"] or i + 1
+            groups.append({"name": clean_text(node.get("name") or name or ""), "rows": rows})
+        for child in node.get("children") or []:
+            walk(child, child.get("name") or name)
+
+    walk(data or {}, (data or {}).get("name") or "")
+    return groups
+
+
+def standings(code):
+    """League table(s) for an ESPN league code. Blocking."""
+    return parse_standings(http_get_json(STANDINGS_URL % code, headers=HEADERS, timeout=12))
+
+
+def fixtures(code, days=7, now=None):
+    """Matches not played yet in the next few days, soonest first. Blocking."""
+    now = now or time.time()
+    span = "%s-%s" % (time.strftime("%Y%m%d", time.gmtime(now)), time.strftime("%Y%m%d", time.gmtime(now + days * 86400)))
+    data = http_get_json(URL % code + "?dates=" + span, headers=HEADERS, timeout=12)
+    matches = [m for m in parse_scoreboard(data)[1] if m["state"] == "pre" and (m["kickoff"] or 0) >= now - 3600]
+    matches.sort(key=lambda m: m["kickoff"] or 0)
+    return matches
+
+
 def status_text(match, now=None):
     state = match["state"]
     if state == "in":
-        return match["detail"] or match["clock"] or "LIVE"
+        return _(match["detail"] or match["clock"] or "LIVE")
     if state == "post":
-        return match["detail"] or "FT"
+        return _(match["detail"] or "FT")
     if not match["kickoff"]:
         return match["detail"]
     lt = time.localtime(match["kickoff"])

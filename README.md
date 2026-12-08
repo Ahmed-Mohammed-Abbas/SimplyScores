@@ -1,4 +1,4 @@
-# SimplyScores 1.1 — TikTok-style football feed for Enigma2
+# SimplyScores 1.2 — TikTok-style football feed for Enigma2
 
 **Author: reali22**
 
@@ -15,8 +15,8 @@ from this repository, or updates an older one, then restarts the GUI:
 wget -q --no-check-certificate https://raw.githubusercontent.com/Ahmed-Mohammed-Abbas/SimplyScores/main/installer.sh -O - | /bin/sh
 ```
 
-**By hand:** copy `ipk/enigma2-plugin-extensions-simplyscores_1.1_all.ipk` to `/tmp` on the box
-and run `opkg install /tmp/enigma2-plugin-extensions-simplyscores_1.1_all.ipk`, then restart
+**By hand:** copy `ipk/enigma2-plugin-extensions-simplyscores_1.2_all.ipk` to `/tmp` on the box
+and run `opkg install /tmp/enigma2-plugin-extensions-simplyscores_1.2_all.ipk`, then restart
 the GUI. Your channel list is kept on updates.
 
 Open **SimplyScores** from the Plugins menu or the BLUE/Extensions menu.
@@ -52,9 +52,33 @@ name a package that exists in `ipk/`.
 | GREEN | next league in the scores panel |
 | YELLOW | video list of the current tab — OK jumps to a clip |
 | BLUE | channel manager |
-| 0 | match highlights: pick a match, watch only its clips |
+| 0 | match highlights: pick a match, watch only its clips; reminders for upcoming matches |
+| 1 | scores panel: scores → league table → fixtures |
 | MENU | menu: match highlights, settings, update plugin, connection test, about |
 | EXIT | close and return to live TV |
+
+## New in 1.2
+
+- **Same clip, once:** when several channels post the same goal (same caption words, same length,
+  within a few hours) For You and match highlights show it once, from a preferred channel or the
+  most played copy; its info line says "+2 other channels". MENU > Settings to switch it off.
+- **Watched clips:** a clip counts as watched after 15 s (or most of a short clip). Watched clips
+  get a grey WATCHED label and "watched" in Up next, the feed opens at the newest clip you
+  haven't watched, and MENU > Settings > *Hide clips I have watched* hides them.
+- **Arabic interface:** MENU > Settings > *Language* (English, Arabic, or the receiver's own
+  language). Menus, labels, messages and alerts switch at once; the settings' value names after a
+  GUI restart. The phone page and the connection test report stay in English.
+- **Tables and fixtures:** key **1** switches the scores panel: scores → league table →
+  next matches (7 days). In the match list (key 0) upcoming matches are at the end: OK sets a
+  kick-off reminder that pops up 10 minutes before.
+- **Quicker swiping:** while a clip plays, the relay loads the start of the next one (768 KB), so
+  ▼ starts it at once.
+- **Channel health:** the channel manager marks channels as BROKEN (3 failed updates in a row) or
+  QUIET (nothing new for 30 days); INFO switches them off after asking, and the phone page has a
+  button for it.
+- **Clip filters** in MENU > Settings: hide clips shorter than 10/20/30 s or longer than 3/5/10
+  minutes, and *Only clips that look like football* (captions with football words in English or
+  Arabic, a club's name or a score like 2-1).
 
 ## Match highlights and goal alerts (new in 1.1)
 
@@ -235,7 +259,8 @@ result is also written to `/tmp/simplyscores/playback.txt`.
   transcode.py   optional ffmpeg conversion (MP2 sound, MPEG-TS)
   webpage.py     channel page for phones/PCs
   matchclips.py  finds the clips of a match     scorewatch.py  all leagues: goal alerts
-  ui_matches.py  match list
+  ui_matches.py  match list                  clipfilter.py  filters, repeats, watched clips
+  i18n.py        Arabic interface
   updater.py     update check and download from GitHub   ui_update.py  MENU and update screens
   core.py        HTTP, text helpers, channel store
 /etc/enigma2/simplyscores.json   your channels (+ cached secUid), leagues, last visit,
@@ -245,7 +270,7 @@ result is also written to `/tmp/simplyscores/playback.txt`.
 Source extras: `tools/make_icons.py` (redraws the icons, including the menu icon),
 `tools/build_ipk.py` (rebuilds the .ipk), `tests/` (a simulated Enigma2 session against a fake
 internet with a blocked TikWM, TikTok's bot check, share links and a cookie-checking CDN:
-`python3 tests/test_all.py out`, `test_audio_web.py`, `test_channels.py`, `test_preferred.py`, `test_update.py`, `test_matches.py`).
+`python3 tests/test_all.py out`, `test_audio_web.py`, `test_channels.py`, `test_preferred.py`, `test_update.py`, `test_matches.py`, `test_v12.py`).
 
 ## Credits
 

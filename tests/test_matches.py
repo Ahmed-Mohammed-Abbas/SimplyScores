@@ -93,9 +93,10 @@ check(isinstance(picker, MatchPicker) and picker.unskinned == [], "0 opens the m
 rows = picker["list"].list
 titles = [r[2][1]["text"] for r in rows]
 check(titles[:2] == ["Liverpool 1-0 Man City", "Real Madrid 2-1 Barcelona"], "matches with clips first, live first (%s)" % titles)
-check("Chelsea" not in " ".join(titles), "matches not played yet left out")
+check(titles[-1] == "Chelsea v Napoli" and rows[-1][1][1]["text"] == "SOON" and "remind me" in rows[-1][3][1]["text"],
+      "matches not played yet at the end, offering a reminder")
 check("LIVE" in rows[0][3][1]["text"] and "1 clip" in rows[0][3][1]["text"], "live match shows how many clips it has")
-check("no clips yet" in rows[-1][3][1]["text"], "matches without clips say so")
+check("no clips yet" in rows[-2][3][1]["text"], "matches without clips say so")
 picker["list"].moveToIndex(1)
 picker["actions"].actions["ok"]()
 keys = [matchclips.team_keys(scr.match["home_names"]), matchclips.team_keys(scr.match["away_names"])]
@@ -109,7 +110,7 @@ check(scr.match is None and scr["tab_cur"].getText() == "For You" and len(scr.cl
       "EXIT goes back to For You, the plugin stays open")
 scr["actions"].actions["0"]()
 picker = session.dialogs[-1]
-picker["list"].moveToIndex(len(picker["list"].list) - 1)
+picker["list"].moveToIndex(len(picker["list"].list) - 2)
 picker["actions"].actions["ok"]()
 check(scr.match is None and "No clips of Ajax 0-0 Celtic yet" in scr["center_msg"].getText(),
       "a match without clips says so and keeps the feed")

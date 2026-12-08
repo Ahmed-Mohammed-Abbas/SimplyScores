@@ -133,6 +133,7 @@ FEED_SKIN = scale_skin("""
 	<widget name="author" position="48,600" size="560,48" font="Regular;34" noWrap="1" foregroundColor="#ffffff" %(txt)s />
 	<widget name="meta" position="48,650" size="560,34" font="Regular;24" noWrap="1" foregroundColor="#b0b0b0" %(txt)s />
 	<widget name="badge" position="48,692" size="86,32" font="Regular;20" halign="center" valign="center" foregroundColor="#ffffff" backgroundColor="#fe2c55" zPosition="3" />
+	<widget name="watched_badge" position="48,692" size="130,32" font="Regular;20" halign="center" valign="center" foregroundColor="#d0d0d0" backgroundColor="#4a4a4a" zPosition="3" />
 	<widget name="caption" position="48,734" size="560,166" font="Regular;32" foregroundColor="#ffffff" %(txt)s />
 	<widget name="tags" position="48,908" size="560,62" font="Regular;24" foregroundColor="#25f4ee" %(txt)s />
 	<widget name="music_icon" pixmap="{icons}/music.png" position="48,1014" size="30,30" alphatest="blend" zPosition="3" />

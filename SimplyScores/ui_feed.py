@@ -17,7 +17,8 @@ from Screens.MessageBox import MessageBox
 from Screens.Screen import Screen
 from Tools.LoadPixmap import LoadPixmap
 
-from . import api_scores, matchclips, transcode
+from .i18n import _, arabic
+from . import api_scores, clipfilter, matchclips, transcode
 from .scorewatch import ScoreWatch, goal_text
 from .core import ChannelStore, fix_bidi, fmt_count, fmt_duration, is_rtl, log, playlog, time_ago
 from .feed import ALL, FeedManager
@@ -28,7 +29,7 @@ from .gui import (ACTION_WIDGETS, CENTER, FEED_SKIN, ICONS, LEFT, MCList, P, POS
                   set_rtl)
 from .images import HAVE_PIL, ImageCache
 
-LABELS = ("goal_toast", "card_scores", "score_tag", "score_title", "score_page", "card_post", "author", "meta",
+LABELS = ("goal_toast", "watched_badge", "card_scores", "score_tag", "score_title", "score_page", "card_post", "author", "meta",
           "badge", "caption", "tags", "music", "tab_cur", "tab_line", "tab_side", "pill",
           "center_msg", "likes", "comments", "shares", "views", "position", "credit", "card_next",
           "next_title", "status", "card_keys", "key_red_dot", "key_red", "key_green_dot",
@@ -38,12 +39,15 @@ PIXMAPS = ("cover", "avatar", "follow_icon", "like_icon", "comment_icon", "share
            "views_icon", "disc_icon", "music_icon", "pause_icon", "nav_up", "nav_down", "nav_left",
            "nav_right")
 UPNEXT_ROWS = 2
-MATCH_FRESH = 120             # match highlights: channels re-read when older than this (s)
+MATCH_FRESH = 120
+REMIND_BEFORE = 600           # kick-off reminders pop up this long before (s)             # match highlights: channels re-read when older than this (s)
 # pop-ups of the image's InfoBar that must not cover the feed (seek bar, PVR/timeshift state)
 OVERLAY_RE = re.compile(r"pvrstate|seekstate|seekbar|seek_?popup|timeshiftstate|ptsseek|infobarseek|movieplayerstate",
                         re.I)
 
 SCORE_ROWS = 6
+PANEL_VIEWS = ("scores", "table", "fixtures")
+PANEL_TAGS = {"scores": "SCORES", "table": "TABLE", "fixtures": "NEXT"}
 CAPTION_TOP, CAPTION_HEIGHT = 734, 166   # must match the skin
 START_TIMEOUT = 25          # seconds before a clip that never starts counts as failed
 LINK_TIMEOUT = 40           # seconds to wait for a clip's links from TikTok
@@ -96,11 +100,17 @@ class SimplyScoresFeed(Screen):
         self.started = 0.0
         self.refreshing = False
         self.jump_top = True         # jump to the newest clip when the first update lands
+        self.resume_pending = True   # ...the newest one not watched yet
+        self.watched = clipfilter.Watched()
+        self.marked = None
+        self.ticks = 0
         self.seen_top = 0            # newest upload time the viewer has reached
         self.prev_visit = self.store.last_visit
         self.opened = time.time()
         self.pix = {}
         self.matches = []
+        self.panel = "scores"          # scores panel view: scores / table / fixtures
+        self.table = []
         self.score_page = 0
         self.score_loading = False
         self.score_error = None
@@ -129,6 +139,7 @@ class SimplyScoresFeed(Screen):
                 "ok": self.togglePause,
                 "cancel": self.keyExit,
                 "0": self.openMatches,
+                "1": self.nextPanelView,
                 "up": self.prevVideo,
                 "down": self.nextVideo,
                 "nextBouquet": self.prevVideo,
@@ -197,18 +208,18 @@ class SimplyScoresFeed(Screen):
                     pass
         for name in ("pause_icon", "pill", "center_msg", "badge", "cover"):
             self[name].hide()
-        self["score_tag"].setText("SCORES")
-        self["next_title"].setText("Up next")
-        self["key_red"].setText("Refresh / newest")
-        self["key_green"].setText("Next league")
-        self["key_yellow"].setText("Video list")
-        self["key_blue"].setText("Channels")
-        self["key_hint"].setText("OK pause   0 matches   INFO clean   MENU")
+        self["score_tag"].setText(_("SCORES"))
+        self["next_title"].setText(_("Up next"))
+        self["key_red"].setText(_("Refresh / newest"))
+        self["key_green"].setText(_("Next league"))
+        self["key_yellow"].setText(_("Video list"))
+        self["key_blue"].setText(_("Channels"))
+        self["key_hint"].setText(_("OK pause   0 matches   INFO clean   MENU"))
         from . import AUTHOR, VERSION
         self["credit"].setText("SimplyScores v%s · by %s" % (VERSION, AUTHOR))
-        self["nav_up_txt"].setText("Previous video (newer)")
-        self["nav_down_txt"].setText("Next video (older)")
-        self["nav_side_txt"].setText("Switch channel tab")
+        self["nav_up_txt"].setText(_("Previous video (newer)"))
+        self["nav_down_txt"].setText(_("Next video (older)"))
+        self["nav_side_txt"].setText(_("Switch channel tab"))
         self.setPixmap("avatar", ICONS + "/avatar.png")
         self.applyVisibility()
         self.session.nav.stopService()
@@ -222,7 +233,7 @@ class SimplyScoresFeed(Screen):
         if self.clips:
             self.schedulePlay(200)
         elif self.store.usernames():
-            self.showMessage("Loading the latest videos...", 0)
+            self.showMessage(_("Loading the latest videos..."), 0)
         self.startRefresh()
         self.resolvePendingLinks()
         self.autoUpdateCheck()
@@ -240,6 +251,7 @@ class SimplyScoresFeed(Screen):
         self.store.last_visit = int(time.time())
         self.store.extra["net"] = self.sources.state()
         self.store.save()
+        self.watched.save()
         try:
             self.cfg.league_index.save()
             configfile.save()
@@ -254,7 +266,7 @@ class SimplyScoresFeed(Screen):
     # ------------------------------------------------------------------ tabs & feed
     def buildTabs(self):
         key = self.tabs[self.tab][0] if self.tabs else ALL
-        self.tabs = [(ALL, "For You")] + [(c["username"], c["name"])
+        self.tabs = [(ALL, _("For You"))] + [(c["username"], c["name"])
                                          for c in self.store.channels if c["enabled"]]
         keys = [t[0] for t in self.tabs]
         self.tab = keys.index(key) if key in keys else 0
@@ -263,7 +275,7 @@ class SimplyScoresFeed(Screen):
     def updateTabs(self):
         if self.match:
             self["tab_cur"].setText(matchclips.title(self.match)[:40])
-            self["tab_side"].setText("Match highlights   -   EXIT or < >: back to your tabs")
+            self["tab_side"].setText(_("Match highlights   -   EXIT or < >: back to your tabs"))
             return
         n = len(self.tabs)
         self["tab_cur"].setText(self.tabs[self.tab][1])
@@ -272,7 +284,7 @@ class SimplyScoresFeed(Screen):
             nxt = self.tabs[(self.tab + 1) % n][1]
             self["tab_side"].setText("<  %s        %s  >" % (prev[:18], nxt[:18]))
         else:
-            self["tab_side"].setText("BLUE: add TikTok channels")
+            self["tab_side"].setText(_("BLUE: add TikTok channels"))
 
     def tabUsers(self):
         key = self.tabs[self.tab][0] if self.tabs else ALL
@@ -290,13 +302,15 @@ class SimplyScoresFeed(Screen):
         cur = self.current()
         key = self.tabs[self.tab][0] if self.tabs else ALL
         if self.match:
-            self.clips = matchclips.match_clips(self.feed.merged(self.store.usernames(), 0), self.match)
+            clips = matchclips.match_clips(self.feed.merged(self.store.usernames(), 0), self.match)
         else:
-            self.clips = self.feed.merged(self.tabUsers(), int(self.cfg.max_age.value),
-                                          preferred=self.store.preferred() if key == ALL else ())
+            clips = self.feed.merged(self.tabUsers(), int(self.cfg.max_age.value))
+        self.clips = self.shown(clips, several=bool(self.match) or key == ALL,
+                                preferred=self.store.preferred() if key == ALL and not self.match else (),
+                                keep_id=cur["id"] if cur else None)
         replay = False
         if reset or cur is None:
-            self.index = 0
+            self.index = self.startIndex() if self.resume_pending else 0
         else:
             ids = [v["id"] for v in self.clips]
             if cur["id"] in ids:
@@ -307,6 +321,31 @@ class SimplyScoresFeed(Screen):
         self.updateAll()
         if replay:
             self.schedulePlay()
+
+    def shown(self, clips, several, preferred=(), keep_id=None):
+        """The clips the viewer gets: filters, one of each repeated clip, watched ones hidden
+        if asked; newest first, preferred channels first (For You)."""
+        cfg = self.cfg
+        min_len, max_len = int(cfg.min_len.value), int(cfg.max_len.value)
+        clips = [v for v in clips if v["id"] == keep_id or
+                 clipfilter.keep(v, min_len, max_len, cfg.football_only.value and not self.match)]
+        if several and cfg.dedupe.value:
+            clips = clipfilter.dedupe(clips, self.store.preferred())
+        else:
+            for v in clips:
+                v["repeats"] = 0
+        if cfg.skip_watched.value:
+            clips = [v for v in clips if v["id"] == keep_id or v["id"] not in self.watched]
+        if preferred:
+            clips.sort(key=lambda v: (v.get("user") in preferred, v.get("created", 0), v["id"]), reverse=True)
+        return clips
+
+    def startIndex(self):
+        """Where the feed opens: the newest clip not watched yet (the top when all are)."""
+        for i, v in enumerate(self.clips):
+            if v["id"] not in self.watched:
+                return i
+        return 0
 
     def updateAll(self):
         self.updatePost()
@@ -341,6 +380,7 @@ class SimplyScoresFeed(Screen):
                          "shares", "views"):
                 self[name].setText("")
             self["badge"].hide()
+            self["watched_badge"].hide()
             return
         ch = self.store.get(v["user"]) or {}
         self["author"].setText("@" + v["user"])
@@ -348,12 +388,14 @@ class SimplyScoresFeed(Screen):
                 fmt_duration(v.get("duration"))]
         if v.get("pinned"):
             meta.append("pinned")
+        if v.get("repeats"):
+            meta.append(_("+%d other channel%s") % (v["repeats"], "s" if v["repeats"] > 1 else ""))
         self.setText("meta", "  ·  ".join(m for m in meta if m))
-        self.setText("caption", v.get("title") or "Match video")
+        self.setText("caption", v.get("title") or _("Match video"))
         tags = " ".join(v.get("tags") or [])[:160] if self.cfg.show_hashtags.value else ""
         self.setText("tags", tags)
         self.flowTags()
-        self.setText("music", v.get("music") or "original sound")
+        self.setText("music", v.get("music") or _("original sound"))
         self["likes"].setText(fmt_count(v.get("likes")))
         self["comments"].setText(fmt_count(v.get("comments")))
         self["shares"].setText(fmt_count(v.get("shares")))
@@ -371,8 +413,14 @@ class SimplyScoresFeed(Screen):
 
     def updateBadge(self):
         v = self.current()
-        if v and self.isNew(v) and not self.panelsHidden():
-            self["badge"].setText("NEW")
+        seen = bool(v) and v["id"] in self.watched and v["id"] != self.marked
+        if v and seen and not self.panelsHidden():
+            self["watched_badge"].setText(_("WATCHED"))
+            self["watched_badge"].show()
+        else:
+            self["watched_badge"].hide()
+        if v and not seen and self.isNew(v) and not self.panelsHidden():
+            self["badge"].setText(_("NEW"))
             self["badge"].show()
         else:
             self["badge"].hide()
@@ -382,15 +430,16 @@ class SimplyScoresFeed(Screen):
             self["position"].setText("")
             return
         new = sum(1 for v in self.clips if self.isNew(v))
-        text = "%d / %d" % (self.index + 1, len(self.clips))
+        # "2/13" without spaces stays left-to-right inside Arabic text
+        text = ("%d/%d" if arabic() else "%d / %d") % (self.index + 1, len(self.clips))
         if new:
-            text += "   %d new" % new
+            text += _("   %d new") % new
         self["position"].setText(text)
 
     def updatePill(self):
         newer = sum(1 for v in self.clips[:self.index] if v.get("created", 0) > self.seen_top)
         if newer and self.seen_top and not self.clean:
-            self["pill"].setText("%d new  - press UP" % newer if newer > 1 else "1 new  - press UP")
+            self["pill"].setText(_("%d new  - press UP") % newer if newer > 1 else _("1 new  - press UP"))
             self["pill"].show()
         else:
             self["pill"].hide()
@@ -403,11 +452,14 @@ class SimplyScoresFeed(Screen):
             entry.append(pix)
         x = 112 if pix else 0
         w = 428 - x
-        title = v.get("title") or " ".join(v.get("tags") or []) or "Match video"
+        title = v.get("title") or " ".join(v.get("tags") or []) or _("Match video")
         if self.cfg.arabic_fix.value:
             title = fix_bidi(title)
         info = "@%s  ·  %s" % (v["user"], time_ago(v.get("created"), short=True))
-        entry.append(T(x, 10, w, 32, 1, LEFT, info, 0x25F4EE if self.isNew(v) else 0xA8A8A8))
+        seen = v["id"] in self.watched
+        if seen:
+            info += _("  ·  watched")
+        entry.append(T(x, 10, w, 32, 1, LEFT, info, 0x7A7A7A if seen else 0x25F4EE if self.isNew(v) else 0xA8A8A8))
         entry.append(T(x, 46, w, 136, 0, WRAP_RIGHT if is_rtl(title) else WRAP_LEFT, title))
         return entry
 
@@ -422,10 +474,10 @@ class SimplyScoresFeed(Screen):
             if cover:
                 self.setPixmap("cover", cover)
                 self["cover"].show()
-                if self["center_msg"].getText().startswith("Loading"):
+                if self["center_msg"].getText() in (_("Loading video..."), _("Loading the latest videos...")):
                     self.hideMessage()
         self["upnext"].setList([self.upnextEntry(n) for n in self.clips[self.index + 1:self.index + 1 + UPNEXT_ROWS]])
-        self["next_title"].setText("Up next" if self.index + 1 < len(self.clips) else "Up next: end of feed")
+        self["next_title"].setText(_("Up next") if self.index + 1 < len(self.clips) else _("Up next: end of feed"))
         for n in self.clips[self.index + 1:self.index + 3]:        # warm the cache for swipes
             self.images.get(n.get("cover"), s(608), s(1080), "cover")
             self.images.get(n.get("avatar"), s(100), s(100), "circle")
@@ -492,7 +544,7 @@ class SimplyScoresFeed(Screen):
         self["cover"].hide()
         self.applyImages()
         if self.current() and not self["cover"].visible:
-            self.showMessage("Loading video...", 0)
+            self.showMessage(_("Loading video..."), 0)
         self.playTimer.start(delay, True)
 
     def neighbors(self):
@@ -529,12 +581,12 @@ class SimplyScoresFeed(Screen):
 
     def linkFailed(self, error):
         self.waiting = False
-        self.setStatus("Video link failed: " + (error or "?")[:90])
+        self.setStatus(_("Video link failed: ") + (error or "?")[:90])
         if self.cfg.on_end.value == "next" and self.index + 1 < len(self.clips):
-            self.showMessage("Can't get this clip - skipping", 0)
+            self.showMessage(_("Can't get this clip - skipping"), 0)
             self.skipTimer.start(2500, True)
         else:
-            self.showMessage("Can't get this clip:\n%s" % short_problem(error, 110), 0)
+            self.showMessage(_("Can't get this clip:\n%s") % short_problem(error, 110), 0)
 
     def wantConvert(self):
         """Use ffmpeg's MP2 conversion for this clip? (MENU -> Audio)"""
@@ -543,9 +595,14 @@ class SimplyScoresFeed(Screen):
         if not transcode.ffmpeg_path():
             if not self.ffmpeg_hint_shown:
                 self.ffmpeg_hint_shown = True
-                self.setStatus("Audio conversion needs ffmpeg: MENU, then BLUE installs it")
+                self.setStatus(_("Audio conversion needs ffmpeg: MENU, then BLUE installs it"))
             return False
         return True
+
+    def preloadNext(self):
+        """While this clip plays, load the start of the next one so ▼ starts it at once."""
+        if self.proxy and self.index + 1 < len(self.clips):
+            self.proxy.preload(self.clips[self.index + 1], self.cfg.hd.value)
 
     def _startPlayer(self, v):
         hd = self.cfg.hd.value
@@ -593,6 +650,9 @@ class SimplyScoresFeed(Screen):
         if not self.alive:
             return
         self.hideImageOverlays()
+        self.ticks += 1
+        if self.ticks % 40 == 0:                  # every 20 s
+            self.checkReminders()
         if self.pending_links and time.time() - self.links_started > LINK_TIMEOUT:
             self.pending_links = None
             self.linkFailed("TikTok didn't send the clip's links within %d s" % LINK_TIMEOUT)
@@ -617,15 +677,19 @@ class SimplyScoresFeed(Screen):
             length = int(v["duration"]) * PTS
         if length > 0:
             self["progress"].setValue(max(0, min(100, int(pos * 100 / length))))
+        if v and v["id"] not in self.watched and clipfilter.watched_enough(pos / PTS, length / PTS):
+            self.watched.add(v["id"])
+            self.marked = v["id"]            # no "watched" badge while it is still playing
         if self.waiting:
             if pos > PTS * 3 // 10:
                 self.waiting = False
                 self["cover"].hide()
-                if self["center_msg"].getText().startswith("Loading"):
+                if self["center_msg"].getText() in (_("Loading video..."), _("Loading the latest videos...")):
                     self.hideMessage()
                 playlog("player %s: playing after %.1fs (%s)" % (
                     self.playing, time.time() - self.started,
                     describe_stream(self.sources.served.get(self.playing))))
+                self.preloadNext()
             elif time.time() - self.started > START_TIMEOUT:
                 self.onPlayError("no picture within %d s" % START_TIMEOUT)
 
@@ -655,12 +719,12 @@ class SimplyScoresFeed(Screen):
             self.finished = True
             self["pause_icon"].show()
             if self.index + 1 >= len(self.clips):
-                self.showMessage("You're all caught up. OK replays, RED refreshes", 0)
+                self.showMessage(_("You're all caught up. OK replays, RED refreshes"), 0)
 
     def onAudioError(self):
         codec = self.serviceString(iServiceInformation.sTagAudioCodec)
         playlog("player %s: the receiver can't decode the audio (%s)" % (self.playing, codec or "?"))
-        self.setStatus("The receiver can't decode this audio (%s): try MENU > Audio" % (codec or "?"))
+        self.setStatus(_("The receiver can't decode this audio (%s): try MENU > Audio") % (codec or "?"))
 
     def serviceString(self, what):
         service = self.session.nav.getCurrentService()
@@ -687,7 +751,7 @@ class SimplyScoresFeed(Screen):
         if self.converting and self.proxy and self.proxy.convert_failed:
             # ffmpeg didn't work on this box: play with the header fix instead
             playlog("player %s: %s - playing without conversion" % (vid, self.proxy.convert_failed))
-            self.setStatus("Audio conversion failed (%s); playing without it" % self.proxy.convert_failed[:60])
+            self.setStatus(_("Audio conversion failed (%s); playing without it") % self.proxy.convert_failed[:60])
             self.schedulePlay(100)
             return
         served = self.sources.served.get(vid)
@@ -695,7 +759,7 @@ class SimplyScoresFeed(Screen):
             # The box can't decode H.265: use H.264 links from now on and retry this clip.
             self.sources.h264_only = True
             playlog("player %s: %s (%s) - using H.264 links only" % (vid, reason, describe_stream(served)))
-            self.setStatus("This receiver can't play H.265, using H.264 links only")
+            self.setStatus(_("This receiver can't play H.265, using H.264 links only"))
             v = self.current()
             if v and v["id"] == vid and any(s[1] == "h264" for s in v.get("streams") or []):
                 self.schedulePlay(100)
@@ -703,12 +767,12 @@ class SimplyScoresFeed(Screen):
         relay = self.proxy.error(vid) if self.proxy else None
         reason = relay or reason or "player error"
         playlog("player %s: can't play: %s%s" % (vid, reason, (" (%s)" % describe_stream(served)) if served else ""))
-        self.setStatus("Can't play: " + reason[:90])
+        self.setStatus(_("Can't play: ") + reason[:90])
         if self.cfg.on_end.value == "next" and self.index + 1 < len(self.clips):
-            self.showMessage("Can't play this clip - skipping", 0)
+            self.showMessage(_("Can't play this clip - skipping"), 0)
             self.skipTimer.start(2500, True)
         else:
-            self.showMessage("Can't play this clip:\n%s" % short_problem(reason, 110), 0)
+            self.showMessage(_("Can't play this clip:\n%s") % short_problem(reason, 110), 0)
 
     def autoSkip(self):
         if self.alive and self.index + 1 < len(self.clips):
@@ -751,9 +815,10 @@ class SimplyScoresFeed(Screen):
             return
         new = self.index + delta
         if new >= len(self.clips):
-            self.showMessage("That's everything for now. RED checks for new videos", 3000)
+            self.showMessage(_("That's everything for now. RED checks for new videos"), 3000)
             return
         self.jump_top = False
+        self.resume_pending = False
         self.index = new
         self.updateAll()
         self.schedulePlay()
@@ -763,7 +828,7 @@ class SimplyScoresFeed(Screen):
 
     def prevVideo(self):
         if self.index == 0:         # like pulling down at the top of TikTok
-            self.showMessage("Checking for new videos...", 2500)
+            self.showMessage(_("Checking for new videos..."), 2500)
             self.startRefresh(max_age=60, jump_top=True)
             return
         self.move(-1)
@@ -778,7 +843,7 @@ class SimplyScoresFeed(Screen):
     def openMatches(self):
         if not self.watch.loaded:
             self.want_picker = True
-            self.showMessage("Loading matches...", 0)
+            self.showMessage(_("Loading matches..."), 0)
             self.checkScores()
             return
         from .ui_matches import MatchPicker
@@ -786,14 +851,43 @@ class SimplyScoresFeed(Screen):
         matches = self.watch.recent(codes)
         videos = self.feed.merged(self.store.usernames(), 0)
         self.session.openWithCallback(self.matchChosen, MatchPicker, matches,
-                                      lambda m: matchclips.match_clips(videos, m))
+                                      lambda m: matchclips.match_clips(videos, m), self.watch.upcoming(codes),
+                                      self.reminders(), self.toggleReminder)
+
+    # ------------------------------------------------------------------ kick-off reminders
+    def reminders(self):
+        return self.store.extra.setdefault("reminders", {})
+
+    def toggleReminder(self, m):
+        rem = self.reminders()
+        if m["id"] in rem:
+            del rem[m["id"]]
+        else:
+            rem[m["id"]] = {"title": matchclips.title(m), "kickoff": int(m["kickoff"] or 0),
+                            "league": m.get("league_short") or m.get("league", "")}
+        self.store.save()
+
+    def checkReminders(self, now=None):
+        now = now or time.time()
+        rem = self.reminders()
+        due = [k for k, r in rem.items() if r["kickoff"] - now <= REMIND_BEFORE]
+        for key in due:
+            r = rem.pop(key)
+            if r["kickoff"] > now - 1800:          # not for matches long gone (box was off)
+                mins = max(0, int((r["kickoff"] - now + 30) // 60))
+                self.goal_queue.append("%s\n%s  ·  %s" % (
+                    _("Kick-off in %d min") % mins if mins else _("Kick-off now"), r["title"], r["league"]))
+        if due:
+            self.store.save()
+            if not self["goal_toast"].visible:
+                self.nextGoal()
 
     def matchChosen(self, match):
         if not self.alive or not match:
             return
         clips = matchclips.match_clips(self.feed.merged(self.store.usernames(), 0), match)
         if not clips:
-            self.showMessage("No clips of %s yet.\nSummaries usually appear soon after the final whistle."
+            self.showMessage(_("No clips of %s yet.\nSummaries usually appear soon after the final whistle.")
                              % matchclips.title(match), 5000)
             return
         self.match = match
@@ -862,8 +956,8 @@ class SimplyScoresFeed(Screen):
         if not self.goal_queue:
             self["goal_toast"].hide()
             return
-        goal = self.goal_queue.pop(0)
-        self["goal_toast"].setText(goal_text(goal))
+        item = self.goal_queue.pop(0)
+        self["goal_toast"].setText(item if isinstance(item, str) else goal_text(item))
         self["goal_toast"].show()
         self.goalTimer.start(10000, True)
 
@@ -888,7 +982,7 @@ class SimplyScoresFeed(Screen):
             self["progress"].setValue(0)
             user = self.tabs[self.tab][0]
             err = self.feed.errors.get(user)
-            self.showMessage(("@%s: %s" % (user, err)) if err else "No recent videos here", 0)
+            self.showMessage(("@%s: %s" % (user, err)) if err else _("No recent videos here"), 0)
 
     def nextTab(self):
         self.switchTab(1)
@@ -898,7 +992,7 @@ class SimplyScoresFeed(Screen):
 
     # ------------------------------------------------------------------ refresh
     def keyRefresh(self):
-        self.showMessage("Refreshing...", 2000)
+        self.showMessage(_("Refreshing..."), 2000)
         self.startRefresh(force=True, jump_top=True)
         self.loadScores()
 
@@ -912,8 +1006,8 @@ class SimplyScoresFeed(Screen):
             return
         users = self.store.usernames()
         if not users:
-            self.setStatus("No channels yet. Press BLUE to add one")
-            self.showMessage("No TikTok channels. Press BLUE to add some", 0)
+            self.setStatus(_("No channels yet. Press BLUE to add one"))
+            self.showMessage(_("No TikTok channels. Press BLUE to add some"), 0)
             return
         if force:
             ttl = 0
@@ -930,7 +1024,7 @@ class SimplyScoresFeed(Screen):
         channels = [dict(self.store.get(u)) for u in todo if self.store.get(u)]
         self.refreshing = True
         self.used_sources = set()
-        self.setStatus("Updating %d channel%s..." % (len(todo), "s" if len(todo) > 1 else ""))
+        self.setStatus(_("Updating %d channel%s...") % (len(todo), "s" if len(todo) > 1 else ""))
         worker = threading.Thread(target=self._refreshWorker,
                                   args=(channels, int(self.cfg.per_channel.value)))
         worker.daemon = True
@@ -984,6 +1078,8 @@ class SimplyScoresFeed(Screen):
         if not self.alive:
             return
         self.feed.apply(user, videos, err, meta)
+        self.store.note_health(user, max([v.get("created", 0) for v in videos or []] or [0]) or None,
+                               None if videos is not None else (err or "error"))
         if meta.get("sec_uid"):
             self.store.set_sec_uid(user, meta["sec_uid"])
         c = self.store.get(user)
@@ -1012,27 +1108,30 @@ class SimplyScoresFeed(Screen):
         self.finishRefresh()
 
     def finishRefresh(self):
-        if self.jump_top and self.clips and self.index != 0:
-            self.index = 0
+        target = self.startIndex() if self.resume_pending else 0
+        if self.jump_top and self.clips and self.index != target:
+            self.index = target
             self.updateAll()
             self.schedulePlay(100)
+        if self.jump_top:
+            self.resume_pending = False
         self.jump_top = False
         users = self.store.usernames()
         failed = [u for u in users if u in self.feed.errors]
         self.store.extra["net"] = self.sources.state()
-        text = "Updated %s   %d videos" % (time.strftime("%H:%M"), len(self.clips))
+        text = _("Updated %s   %d videos") % (time.strftime("%H:%M"), len(self.clips))
         used = sorted(SOURCE_NAMES.get(name, name) for name in self.used_sources if name)
         if used:
-            text += "\nvia " + " + ".join(used)
+            text += _("\nvia ") + " + ".join(used)
         if failed:
-            text += "   %d channel%s failed" % (len(failed), "s" if len(failed) > 1 else "")
+            text += _("   %d channel%s failed") % (len(failed), "s" if len(failed) > 1 else "")
         self.setStatus(text)
         if not self.clips and users:
             if failed and len(failed) == len(self.tabUsers()):
-                self.showMessage("Couldn't load videos\n%s\nMENU, then YELLOW: connection test"
+                self.showMessage(_("Couldn't load videos\n%s\nMENU, then YELLOW: connection test")
                                  % short_problem(self.feed.errors[failed[0]]), 0)
             else:
-                self.showMessage("No videos in this time range. Change it in MENU", 0)
+                self.showMessage(_("No videos in this time range. Change it in MENU"), 0)
         self.refreshTimer.start(int(self.cfg.cache_minutes.value) * 60000, True)
 
     # ------------------------------------------------------------------ scores
@@ -1047,33 +1146,46 @@ class SimplyScoresFeed(Screen):
             return
         self.score_loading = True
         self["score_title"].setText(lg["name"])
-        worker = threading.Thread(target=self._scoresWorker, args=(lg["code"],))
+        worker = threading.Thread(target=self._scoresWorker, args=(lg["code"], self.panel))
         worker.daemon = True
         worker.start()
 
-    def _scoresWorker(self, code):
+    def _scoresWorker(self, code, view):
         try:
-            matches = api_scores.scoreboard(code)[1]
+            if view == "table":
+                matches = [r for g in api_scores.standings(code) for r in
+                           ([{"header": g["name"]}] if g["name"] else []) + g["rows"]]
+            elif view == "fixtures":
+                matches = api_scores.fixtures(code)
+            else:
+                matches = api_scores.scoreboard(code)[1]
             err = None
         except Exception as e:
             matches, err = [], str(e) or "error"
-        in_gui(self._scoresDone, code, matches, err)
+        in_gui(self._scoresDone, code, matches, err, view)
 
-    def _scoresDone(self, code, matches, err):
+    def _scoresDone(self, code, matches, err, view="scores"):
         self.score_loading = False
         if not self.alive:
             return
         lg = self.league()
-        if lg is None or lg["code"] != code:      # league changed while loading
+        if lg is None or lg["code"] != code or view != self.panel:   # changed while loading
             self.loadScores()
             return
-        self.matches = matches
+        if view == "table":
+            # one group header is enough when the table has a single group
+            if sum(1 for r in matches if "header" in r) == 1 and matches and "header" in matches[0]:
+                matches = matches[1:]
+            self.table = matches
+            self.matches = []
+        else:
+            self.matches = matches
         self.score_error = err
         self.score_page = 0
         self.renderScores()
-        live = any(m["state"] == "in" for m in matches)
-        self.scoreTimer.start((60 if live else 300) * 1000, True)
-        if len(matches) > SCORE_ROWS:
+        live = view == "scores" and any(m.get("state") == "in" for m in matches)
+        self.scoreTimer.start((60 if live else 300 if view == "scores" else 900) * 1000, True)
+        if len(self.panelItems()) > SCORE_ROWS:
             self.pageTimer.start(8000, True)
 
     def scoreEntry(self, m):
@@ -1094,24 +1206,66 @@ class SimplyScoresFeed(Screen):
             entry.append(T(268, 40, 308, 28, 1, LEFT, away, 0x9A9A9A))
         return entry
 
+    def tableLine(self, r, y):
+        if "header" in r:
+            return [T(0, y, 576, 36, 1, LEFT, r["header"], 0x25F4EE)]
+        return [T(0, y, 44, 36, 1, RIGHT, str(r["rank"]), 0x9A9A9A),
+                T(60, y, 316, 36, 0, LEFT, r["team"]),
+                T(380, y, 60, 36, 1, RIGHT, str(r["played"]), 0x9A9A9A),
+                T(446, y, 66, 36, 1, RIGHT, "%+d" % r["gd"] if r["gd"] else "0", 0x9A9A9A),
+                T(516, y, 60, 36, 0, RIGHT, str(r["points"]))]
+
+    def panelItems(self):
+        """Rows of the scores list: a match each, or two table lines each (same row height)."""
+        if self.panel != "table":
+            return self.matches
+        return [self.table[i:i + 2] for i in range(0, len(self.table), 2)]
+
     def renderScores(self):
-        pages = max(1, (len(self.matches) + SCORE_ROWS - 1) // SCORE_ROWS)
+        items = self.panelItems()
+        pages = max(1, (len(items) + SCORE_ROWS - 1) // SCORE_ROWS)
         self.score_page %= pages
-        chunk = self.matches[self.score_page * SCORE_ROWS:(self.score_page + 1) * SCORE_ROWS]
+        chunk = items[self.score_page * SCORE_ROWS:(self.score_page + 1) * SCORE_ROWS]
+        what = {"table": _("Table"), "fixtures": _("Fixtures")}.get(self.panel, _("Scores"))
         if self.score_error:
-            rows = [[None, T(0, 0, 576, 72, 1, WRAP_LEFT, "Scores unavailable: " + self.score_error[:60], 0x9A9A9A)]]
+            rows = [[None, T(0, 0, 576, 72, 1, WRAP_LEFT, _("%s unavailable: %s") % (what, self.score_error[:60]),
+                             0x9A9A9A)]]
         elif not chunk:
-            rows = [[None, T(0, 0, 576, 72, 1, LEFT, "No matches in this round", 0x9A9A9A)]]
+            rows = [[None, T(0, 0, 576, 72, 1, LEFT, {"table": _("No table for this competition"),
+                                                        "fixtures": _("No matches in the next 7 days")}.get(
+                                                            self.panel, _("No matches in this round")), 0x9A9A9A)]]
+        elif self.panel == "table":
+            rows = []
+            for pair in chunk:
+                entry = [None]
+                for k, r in enumerate(pair):
+                    entry.extend(self.tableLine(r, k * 36))
+                rows.append(entry)
         else:
             rows = [self.scoreEntry(m) for m in chunk]
         self["score_list"].setList(rows)
-        hint = "GREEN next league"
+        self["score_tag"].setText(_(PANEL_TAGS[self.panel]))
+        hint = _("GREEN next league   1 %s") % {"scores": _("table"), "table": _("fixtures"), "fixtures": _("scores")}[self.panel]
         if pages > 1:
-            hint += "   page %d/%d" % (self.score_page + 1, pages)
+            hint += _("   page %d/%d") % (self.score_page + 1, pages)
         self["score_page"].setText(hint)
 
+    def nextPanelView(self):
+        """Key 1: scores -> league table -> fixtures."""
+        if not self.cfg.show_scores.value:
+            self.showMessage(_("Scores are switched off. Turn them on in MENU"), 2500)
+            return
+        self.panel = PANEL_VIEWS[(PANEL_VIEWS.index(self.panel) + 1) % len(PANEL_VIEWS)]
+        self.scoreTimer.stop()
+        self.pageTimer.stop()
+        self.score_error = None
+        self.score_page = 0
+        self["score_tag"].setText(_(PANEL_TAGS[self.panel]))
+        self["score_list"].setList([[None, T(0, 0, 576, 72, 1, LEFT, _("Loading..."), 0x9A9A9A)]])
+        self.loadScores()
+
     def nextScorePage(self):
-        if not self.alive or len(self.matches) <= SCORE_ROWS:
+        if not self.alive or len(self.panelItems()) <= SCORE_ROWS:
             return
         self.score_page += 1
         self.renderScores()
@@ -1119,7 +1273,7 @@ class SimplyScoresFeed(Screen):
 
     def nextLeague(self):
         if not self.cfg.show_scores.value:
-            self.showMessage("Scores are switched off. Turn them on in MENU", 2500)
+            self.showMessage(_("Scores are switched off. Turn them on in MENU"), 2500)
             return
         if not self.store.leagues:
             return
@@ -1129,7 +1283,7 @@ class SimplyScoresFeed(Screen):
         self.matches = []
         self.score_error = None
         self["score_title"].setText(self.league()["name"])
-        self["score_list"].setList([[None, T(0, 0, 576, 72, 1, LEFT, "Loading...", 0x9A9A9A)]])
+        self["score_list"].setList([[None, T(0, 0, 576, 72, 1, LEFT, _("Loading..."), 0x9A9A9A)]])
         self.loadScores()
 
     # ------------------------------------------------------------------ dialogs
@@ -1239,9 +1393,9 @@ class SimplyScoresFeed(Screen):
         if not self.alive:
             return
         self.update_available = latest
-        self.setStatus("Update %s available: MENU > Update plugin" % latest)
-        self["key_hint"].setText("OK pause   MENU: update %s available" % latest)
-        self.showMessage("SimplyScores %s is available\nMENU > Update plugin" % latest, 6000)
+        self.setStatus(_("Update %s available: MENU > Update plugin") % latest)
+        self["key_hint"].setText(_("OK pause   MENU: update %s available") % latest)
+        self.showMessage(_("SimplyScores %s is available\nMENU > Update plugin") % latest, 6000)
 
     def openSettings(self):
         from .ui_manage import SettingsScreen
@@ -1260,7 +1414,7 @@ class SimplyScoresFeed(Screen):
         self.applyVisibility()
         if self.cfg.source.value != self.player_at_open[2]:
             self.sources.skip_until.clear()
-            self.showMessage("Video source changed, reloading...", 2500)
+            self.showMessage(_("Video source changed, reloading..."), 2500)
             self.startRefresh(force=True, jump_top=True)
         self.rebuild()
         if self.cfg.show_scores.value:

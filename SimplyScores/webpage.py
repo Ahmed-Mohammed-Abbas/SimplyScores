@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
 from urllib.parse import parse_qs
 
-from .core import log
+from .core import channel_health, log
 
 PORTS = (8765, 8766, 8767, 0)
 
@@ -28,6 +28,7 @@ button.minor{background:#333;padding:8px 12px;font-size:14px}button.go{backgroun
 .warn{border-left-color:#fe2c55}
 ul{list-style:none;padding:0;margin:0}li{display:flex;align-items:center;justify-content:space-between;gap:8px;
 padding:10px 0;border-bottom:1px solid #2a2a2a}small{color:#999}.off{opacity:.5}form.inline{display:inline}
+.broken{color:#fe6a6a}.quiet{color:#e0b040}
 .top{color:#fe2c55;font-size:12px;border:1px solid #fe2c55;border-radius:4px;padding:1px 4px}
 </style></head><body>
 <h1>Simply<span>Scores</span> channels</h1>
@@ -106,6 +107,8 @@ class _Handler(BaseHTTPRequestHandler):
             page.call(page.owner.web_toggle, value)
         elif self.path == "/prefer":
             page.call(page.owner.web_prefer, value)
+        elif self.path == "/tidy":
+            page.call(page.owner.web_tidy)
         else:
             return self._send(404, b"not found", "text/plain")
         self._send(303, b"", headers={"Location": "/"})
@@ -140,12 +143,18 @@ class ChannelPage(object):
         esc = html.escape
         owner = self.owner
         rows = []
+        flagged = 0
         for c in owner.channels():
             user = c["username"]
             top = c.get("preferred")
-            rows.append('<li class="%s"><div>%s%s<br><small>@%s%s</small></div><div>%s %s %s</div></li>' % (
+            state, reason = channel_health(c)
+            if state != "ok" and c["enabled"]:
+                flagged += 1
+            health = ('<br><small class="%s">%s: %s</small>' % (state, state.upper(), esc(reason))
+                      if state != "ok" else "")
+            rows.append('<li class="%s"><div>%s%s<br><small>@%s%s</small>%s</div><div>%s %s %s</div></li>' % (
                 "" if c["enabled"] else "off", '<b class="top">TOP</b> ' if top else "", esc(c["name"]),
-                esc(user), "" if c["enabled"] else " (off)",
+                esc(user), "" if c["enabled"] else " (off)", health,
                 _button("/prefer", user, "Unprefer" if top else "Prefer"),
                 _button("/toggle", user, "Turn off" if c["enabled"] else "Turn on"),
                 _button("/remove", user, "Remove")))
@@ -168,6 +177,11 @@ class ChannelPage(object):
                              "Add all %d" % len(fresh)) if len(fresh) > 1 else "")
             suggest = ('<h2>Suggested: match summaries and highlights</h2><ul>%s</ul><p>%s</p>' % (items, every))
         refresh = '<meta http-equiv="refresh" content="2">' if owner.checking else ""
+        if flagged:
+            message += ('<div class="msg warn">%d switched-on channel%s look%s broken or quiet. %s</div>' % (
+                flagged, "s" if flagged > 1 else "", "" if flagged > 1 else "s",
+                '<form class="inline" method="post" action="/tidy"><input type="hidden" name="user" value="">'
+                '<button class="minor">Switch %s off</button></form>' % ("them" if flagged > 1 else "it")))
         return PAGE % {"refresh": refresh, "message": message, "anyway": anyway, "suggest": suggest,
                        "rows": "".join(rows) or "<li>No channels yet.</li>"}
 

@@ -1,3 +1,6 @@
-1.1
-Match highlights: press 0 (or MENU > Match highlights), pick a match, watch only its clips, newest first (live matches keep updating).
-Goal alerts: a pop-up with the new score when a live match in your leagues has a goal.
+1.2
+Match highlights (key 0) and goal alerts while watching.
+Same clip from several channels shown once; watched clips marked, the feed opens at the newest unwatched one.
+Arabic interface (MENU > Settings > Language).
+League tables and fixtures (key 1), kick-off reminders in the match list.
+Next clip starts faster; channel health in the channel manager; clip filters.

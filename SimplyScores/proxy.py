@@ -19,6 +19,9 @@ from .core import log, playlog
 
 _PATH_RE = re.compile(r"^/play/([A-Za-z0-9_-]{1,40})\.(mp4|ts)")
 _RANGE_RE = re.compile(r"bytes\s+(\d+)-")
+_TOTAL_RE = re.compile(r"bytes\s+(\d+)-\d+/(\d+)")
+HEAD_BYTES = 768 * 1024        # start of the next clip loaded ahead (about 2-4 s of video)
+HEADS_KEPT = 3
 _PASS_HEADERS = ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges",
                  "Last-Modified", "ETag")
 
@@ -55,6 +58,10 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _serve_clip(self, relay, video, hd, head):
         vid = video["id"]
+        rng = self.headers.get("Range")
+        early = relay.head_for(vid, hd, rng)
+        if early:
+            return self._serve_early(relay, video, hd, early, head, rng)
         t0 = time.time()
         resp, error = relay.sources.open_stream(video, hd, self.headers.get("Range"))
         if resp is None:
@@ -101,6 +108,60 @@ class _Handler(BaseHTTPRequestHandler):
             log("relay error:", e)
         finally:
             resp.close()
+
+    def _serve_early(self, relay, video, hd, early, head, rng):
+        """The clip from its preloaded start, then the rest from the CDN."""
+        vid = video["id"]
+        data, total = early["data"], early["total"]
+        if vid not in relay.logged:
+            relay.logged.add(vid)
+            playlog("relay %s: started from the %d KB loaded ahead" % (vid, len(data) // 1024))
+        try:
+            self.send_response(206 if rng else 200)
+            self.send_header("Content-Type", early["type"])
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(total))
+            if rng:
+                self.send_header("Content-Range", "bytes 0-%d/%d" % (total - 1, total))
+            self.end_headers()
+            if head:
+                return
+
+            def rest():
+                for i in range(0, len(data), 65536):
+                    yield data[i:i + 65536]
+                if len(data) >= total:
+                    return
+                resp, error = relay.sources.open_stream(video, hd, "bytes=%d-" % len(data))
+                if resp is None:
+                    relay.errors[vid] = error
+                    relay.drop_head(vid)
+                    return
+                try:
+                    m = _TOTAL_RE.match(resp.headers.get("Content-Range") or "")
+                    if resp.status_code != 206 or not m or int(m.group(1)) != len(data) or int(m.group(2)) != total:
+                        playlog("relay %s: the rest of the clip doesn't match its start, reloading" % vid)
+                        relay.drop_head(vid)
+                        return
+                    for chunk in resp.iter_content(65536):
+                        yield chunk
+                finally:
+                    resp.close()
+            chunks = rest()
+            fixer, had_media = None, True
+            if relay.fix_audio():
+                fixer = relay.fixer(video.get("good") or "")
+                had_media = fixer.media is not None
+                chunks = fixer.wrap(chunks, 0)
+            for chunk in chunks:
+                if fixer is not None and not had_media and fixer.media is not None:
+                    had_media = True
+                    relay.note_media(vid, fixer)
+                self.wfile.write(chunk)
+        except (socket.error, OSError, ValueError):
+            pass
+        except Exception as e:
+            log("relay error:", e)
 
     def _serve_converted(self, relay, video):
         vid = video["id"]
@@ -149,6 +210,8 @@ class StreamProxy(object):
         self.converted = set()
         self.convert_failed = None
         self.media = {}                 # clip id -> parse_moov() result (tracks, audio type)
+        self.heads = {}                 # clip id -> start of the clip loaded ahead
+        self._loading = set()
         self._fixers = {}
         self._lock = threading.Lock()
         self.server = _Server(("127.0.0.1", 0), _Handler)
@@ -177,6 +240,66 @@ class StreamProxy(object):
             vid, audiofix.describe_video(fixer.media.get("video")),
             audiofix.describe_audio(fixer.media.get("audio")),
             " -> audio header fixed for the receiver" if fixer.patch else ""))
+
+    # -- loading the start of the next clip ahead, so it starts at once
+    def head_for(self, vid, hd, rng):
+        early = self.heads.get(vid)
+        if early is None or early["hd"] != hd:
+            return None
+        if rng and not re.match(r"^bytes=0-(\d*)$", rng.strip()):
+            return None                 # a seek: straight to the CDN
+        return early
+
+    def drop_head(self, vid):
+        with self._lock:
+            self.heads.pop(vid, None)
+
+    def preload(self, video, hd=False):
+        vid = video["id"]
+        with self._lock:
+            if vid in self.heads or vid in self._loading:
+                return
+            self._loading.add(vid)
+        t = threading.Thread(target=self._preload, args=(video, hd))
+        t.daemon = True
+        t.start()
+
+    def _preload(self, video, hd):
+        vid = video["id"]
+        try:
+            if self.sources.needs_links(video):
+                ok, _ = self.sources.prepare(video)
+                if not ok:
+                    return
+            resp, _ = self.sources.open_stream(video, hd, "bytes=0-%d" % (HEAD_BYTES - 1))
+            if resp is None:
+                return
+            try:
+                m = _TOTAL_RE.match(resp.headers.get("Content-Range") or "")
+                if resp.status_code != 206 or not m or int(m.group(1)) != 0:
+                    return
+                total = int(m.group(2))
+                data = b""
+                for chunk in resp.iter_content(65536):
+                    data += chunk
+                    if len(data) >= HEAD_BYTES:
+                        break
+                data = data[:min(HEAD_BYTES, total)]
+                if not data:
+                    return
+                with self._lock:
+                    self.heads[vid] = {"data": data, "total": total, "hd": hd, "at": time.time(),
+                                       "type": resp.headers.get("Content-Type") or "video/mp4"}
+                    while len(self.heads) > HEADS_KEPT:
+                        self.heads.pop(min(self.heads, key=lambda k: self.heads[k]["at"]))
+                playlog("relay %s: first %d KB loaded ahead" % (vid, len(data) // 1024))
+            finally:
+                resp.close()
+        except Exception as e:
+            log("preload of %s failed: %s" % (vid, e))
+        finally:
+            with self._lock:
+                self._loading.discard(vid)
 
     def url(self, video, hd=False, convert=False):
         self.entries[video["id"]] = (video, hd)

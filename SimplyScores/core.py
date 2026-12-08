@@ -10,6 +10,8 @@ import ssl
 import threading
 import time
 
+from .i18n import _
+
 try:
     import requests
     try:
@@ -246,13 +248,13 @@ def time_ago(ts, now=None, short=False):
     now = now or time.time()
     d = max(0, int(now - ts))
     if d < 60:
-        return "now" if short else "just now"
+        return "now" if short else _("just now")
     if d < 3600:
-        return ("%dm" if short else "%dm ago") % (d // 60)
+        return ("%dm" if short else _("%dm ago")) % (d // 60)
     if d < 86400:
-        return ("%dh" if short else "%dh ago") % (d // 3600)
+        return ("%dh" if short else _("%dh ago")) % (d // 3600)
     if d < 7 * 86400:
-        return ("%dd" if short else "%dd ago") % (d // 86400)
+        return ("%dd" if short else _("%dd ago")) % (d // 86400)
     lt = time.localtime(ts)
     if lt.tm_year == time.localtime(now).tm_year:
         return time.strftime("%d %b", lt)
@@ -375,6 +377,22 @@ DEFAULT_LEAGUES = [
 ]
 
 _STORE_KEYS = ("tiktok_channels", "score_leagues", "last_visit")
+HEALTH_KEYS = ("fails", "last_error", "newest")
+BROKEN_AFTER = 3              # failed updates in a row
+QUIET_AFTER = 30 * 86400      # no upload for this long
+
+
+def channel_health(c, now=None):
+    """("ok" | "broken" | "quiet", reason) for a channel in the list."""
+    now = now or time.time()
+    fails = int(c.get("fails") or 0)
+    if fails >= BROKEN_AFTER:
+        return "broken", _("%d failed updates in a row%s") % (
+            fails, (": " + str(c.get("last_error"))[:60]) if c.get("last_error") else "")
+    newest = int(c.get("newest") or 0)
+    if newest and now - newest > QUIET_AFTER:
+        return "quiet", _("no upload for %d days") % ((now - newest) // 86400)
+    return "ok", ""
 _SEC_UID_RE = re.compile(r"^MS4wLjABAAAA[\w-]{20,}$")
 
 
@@ -430,6 +448,9 @@ class ChannelStore(object):
                 "preferred": bool(c.get("preferred", False)),
                 "sec_uid": _valid_sec_uid(c.get("sec_uid")),
             })
+            for key in HEALTH_KEYS:                 # channel health, kept across restarts
+                if c.get(key):
+                    self.channels[-1][key] = c[key]
         leagues = data.get("score_leagues")
         if leagues is None:
             leagues = DEFAULT_LEAGUES
@@ -481,6 +502,30 @@ class ChannelStore(object):
         self.extra["pending_links"] = pending + [u for u in PREFERRED_LINKS if u not in pending]
         self.extra["preferred_seed"] = PREFERRED_SEED
         self.save()
+
+    def note_health(self, username, newest=None, error=None):
+        """Remember how the last update of a channel went (no save; the caller saves)."""
+        c = self.get(username)
+        if c is None:
+            return
+        if error is None:
+            c.pop("fails", None)
+            c.pop("last_error", None)
+            if newest:
+                c["newest"] = int(newest)
+        else:
+            c["fails"] = int(c.get("fails") or 0) + 1
+            c["last_error"] = str(error)[:120]
+
+    def flagged(self, now=None):
+        """Switched-on channels that look broken or quiet: [(channel, state, reason)]."""
+        out = []
+        for c in self.channels:
+            if c["enabled"]:
+                state, reason = channel_health(c, now)
+                if state != "ok":
+                    out.append((c, state, reason))
+        return out
 
     def save(self):
         data = dict(self.extra)

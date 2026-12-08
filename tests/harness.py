@@ -32,6 +32,7 @@ def install():
     updater.RAW = world.base + "/gh"
     src_tiktok.SHORT_HOSTS.update({"vm.tiktok.com": world.base + "/vm", "vt.tiktok.com": world.base + "/vt"})
     api_scores.URL = world.base + "/espn/%s/scoreboard"
+    api_scores.STANDINGS_URL = world.base + "/espn/%s/standings"
     diagnose.DNS_HOSTS = ("localhost",)
     return world
 

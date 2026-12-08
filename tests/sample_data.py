@@ -161,3 +161,15 @@ def image_bytes(url):
     buf = io.BytesIO()
     im.save(buf, "JPEG", quality=88)
     return buf.getvalue()
+
+
+def standings():
+    teams = [("Liverpool", 12, 22, 30), ("Arsenal", 12, 15, 26), ("Real Madrid", 12, 12, 25),
+             ("Inter", 12, 9, 24), ("Bayern", 12, 10, 22), ("Barcelona", 12, 8, 22),
+             ("PSG", 12, 5, 20), ("Napoli", 12, 2, 18), ("Benfica", 12, 0, 16),
+             ("Ajax", 12, -3, 14), ("Celtic", 12, -8, 10), ("Lens", 12, -12, 6), ("Viking FK", 12, -20, 3)]
+    entries = [{"team": {"shortDisplayName": t, "displayName": t},
+                "stats": [{"name": "rank", "value": i + 1}, {"name": "gamesPlayed", "value": p},
+                          {"name": "pointDifferential", "value": gd}, {"name": "points", "value": pts}]}
+               for i, (t, p, gd, pts) in enumerate(teams)]
+    return {"name": "UEFA Champions League", "children": [{"name": "League Phase", "standings": {"entries": entries}}]}

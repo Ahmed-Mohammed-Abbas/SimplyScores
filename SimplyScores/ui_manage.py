@@ -15,8 +15,9 @@ from Screens.MessageBox import MessageBox
 from Screens.Screen import Screen
 from Screens.VirtualKeyBoard import VirtualKeyBoard
 
+from .i18n import _
 from . import diagnose, transcode
-from .core import (SUGGESTED_CHANNELS, fix_bidi, fmt_count, fmt_duration, is_rtl, log,
+from .core import (SUGGESTED_CHANNELS, channel_health, fix_bidi, fmt_count, fmt_duration, is_rtl, log,
                    normalize_username, parse_channel_input, playlog, time_ago)
 from .webpage import ChannelPage
 from .gui import (ADD_SKIN, CENTER, CHANNELS_SKIN, DIAG_SKIN, LEFT, LIBRARY_SKIN, MCList, RIGHT,
@@ -58,11 +59,11 @@ class AddChannelScreen(Screen):
         self.skin = ADD_SKIN
         self.skinName = "SimplyScoresAddChannel"
         self.store = store
-        self["title"] = Label("Add TikTok channels")
-        self["subtitle"] = Label("Match summaries and highlights like Kayfa1x." +
-                                 ("   Phone or PC: %s" % page_url if page_url else ""))
+        self["title"] = Label(_("Add TikTok channels"))
+        self["subtitle"] = Label(_("Match summaries and highlights like Kayfa1x.") +
+                                 (_("   Phone or PC: %s") % page_url if page_url else ""))
         self["list"] = MCList((30, 22), 76)
-        self["hint"] = Label("OK add   EXIT back   Every channel is checked on TikTok before it is added")
+        self["hint"] = Label(_("OK add   EXIT back   Every channel is checked on TikTok before it is added"))
         self["actions"] = ActionMap(["OkCancelActions"], {"ok": self.choose, "cancel": self.cancel}, -1)
         self.onLayoutFinish.append(self.fill)
 
@@ -70,18 +71,18 @@ class AddChannelScreen(Screen):
         """[(choice, tag, tag font, tag colour, name, detail, dimmed)]."""
         fresh = [c for c in SUGGESTED_CHANNELS if not self.store.get(c["username"])]
         have = [c for c in SUGGESTED_CHANNELS if self.store.get(c["username"])]
-        rows = [(("type", None), "TYPE", 1, 0x25F4EE, "Type a username or paste a link",
-                 "Several: separate with commas.  Share links from the TikTok app work too.", False)]
+        rows = [(("type", None), _("TYPE"), 1, 0x25F4EE, _("Type a username or paste a link"),
+                 _("Several: separate with commas.  Share links from the TikTok app work too."), False)]
         if len(fresh) > 1:
-            rows.append((("users", [c["username"] for c in fresh]), "ALL", 1, 0xFE2C55,
-                         "Add all %d suggested channels" % len(fresh),
+            rows.append((("users", [c["username"] for c in fresh]), _("ALL"), 1, 0xFE2C55,
+                         _("Add all %d suggested channels") % len(fresh),
                          ", ".join("@" + c["username"] for c in fresh), False))
         for c in fresh:
             rows.append((("users", [c["username"]]), "+", 0, 0x25F4EE, c["name"],
                          "@%s  -  %s" % (c["username"], c["about"]), False))
         for c in have:
-            rows.append((None, "ADDED", 1, 0x6A6A6A, c["name"],
-                         "@%s  -  already in your list" % c["username"], True))
+            rows.append((None, _("ADDED"), 1, 0x6A6A6A, c["name"],
+                         _("@%s  -  already in your list") % c["username"], True))
         return rows
 
     def fill(self):
@@ -126,18 +127,19 @@ class ChannelsScreen(Screen):
         self.last_status = ""
         self.page = None
 
-        self["title"] = Label("TikTok channels")
-        self["subtitle"] = Label("OK switches a channel on/off. Enabled channels become tabs "
-                                 "(LEFT/RIGHT) and feed 'For You'.")
+        self["title"] = Label(_("TikTok channels"))
+        self["subtitle"] = Label(_("OK switches a channel on/off. Enabled channels become tabs "
+                                   "(LEFT/RIGHT) and feed 'For You'."))
         self["list"] = MCList((30, 22), 76)
         self["status"] = Label("")
-        self["key_red"] = Label("Remove")
-        self["key_green"] = Label("Add channels")
-        self["key_yellow"] = Label("Rename")
-        self["key_blue"] = Label("Move up")
-        self["actions"] = ActionMap(["OkCancelActions", "ColorActions", "MenuActions"], {
+        self["key_red"] = Label(_("Remove"))
+        self["key_green"] = Label(_("Add channels"))
+        self["key_yellow"] = Label(_("Rename"))
+        self["key_blue"] = Label(_("Move up"))
+        self["actions"] = ActionMap(["OkCancelActions", "ColorActions", "MenuActions", "EPGSelectActions"], {
             "ok": self.toggle,
             "menu": self.togglePreferred,
+            "info": self.tidy,
             "cancel": self.exit,
             "red": self.remove,
             "green": self.add,
@@ -149,9 +151,14 @@ class ChannelsScreen(Screen):
 
     def start(self):
         self.fill()
+        flagged = self.store.flagged()
+        if flagged:
+            self.say(_("%d channel%s look%s broken or quiet - INFO switches %s off") % (
+                len(flagged), "s" if len(flagged) > 1 else "", "" if len(flagged) > 1 else "s",
+                "them" if len(flagged) > 1 else "it"))
         try:
             self.page = ChannelPage(self, reactor.callFromThread)
-            self["subtitle"].setText("OK on/off   MENU preferred (first in For You)   Phone/PC: %s"
+            self["subtitle"].setText(_("OK on/off   MENU preferred (first in For You)   Phone/PC: %s")
                                      % self.page.url)
         except Exception as e:
             log("channel web page unavailable:", e)
@@ -175,19 +182,24 @@ class ChannelsScreen(Screen):
         user = c["username"]
         on = c["enabled"]
         count, newest = self.feed.summary(user)
-        if user in self.feed.errors:
-            info, color = "update failed: " + self.feed.errors[user][:40], 0xFE6A6A
+        state, reason = channel_health(c)
+        if state == "broken":
+            info, color = _("BROKEN: ") + reason[:60], 0xFE6A6A
+        elif user in self.feed.errors:
+            info, color = _("update failed: ") + self.feed.errors[user][:40], 0xFE6A6A
+        elif state == "quiet":
+            info, color = _("QUIET: ") + reason, 0xE0B040
         elif count:
             via = SOURCE_NAMES.get(self.feed.source.get(user))
-            info, color = "%d videos   newest %s%s" % (count, time_ago(newest),
-                                                       ("   via " + via) if via else ""), 0x9A9A9A
+            info, color = _("%d videos   newest %s%s") % (count, time_ago(newest),
+                                                       (_("   via ") + via) if via else ""), 0x9A9A9A
         else:
-            info, color = "not loaded yet", 0x9A9A9A
+            info, color = _("not loaded yet"), 0x9A9A9A
         top = c.get("preferred")
         return [user,
-                T(16, 0 if not top else 4, 100, 76 if not top else 36, 1, LEFT, "ON" if on else "OFF",
+                T(16, 0 if not top else 4, 100, 76 if not top else 36, 1, LEFT, _("ON") if on else _("OFF"),
                   0x25F4EE if on else 0x6A6A6A),
-                T(16, 38, 100, 32, 1, LEFT, "TOP" if top else "", 0xFE2C55 if on else 0x6A6A6A),
+                T(16, 38, 100, 32, 1, LEFT, _("TOP") if top else "", 0xFE2C55 if on else 0x6A6A6A),
                 T(120, 6, 640, 38, 0, LEFT, c["name"], 0xFFFFFF if on else 0x8A8A8A),
                 T(120, 44, 640, 28, 1, LEFT, "@" + user, 0xB0B0B0),
                 T(780, 0, 520, 76, 1, RIGHT, info, color)]
@@ -203,7 +215,7 @@ class ChannelsScreen(Screen):
         elif self.store.channels:
             lst.moveToIndex(min(old or 0, len(self.store.channels) - 1))
         enabled = len(self.store.usernames())
-        self["title"].setText("TikTok channels  (%d of %d on)" % (enabled, len(self.store.channels)))
+        self["title"].setText(_("TikTok channels  (%d of %d on)") % (enabled, len(self.store.channels)))
 
     def selected(self):
         cur = self["list"].getCurrent()
@@ -215,12 +227,40 @@ class ChannelsScreen(Screen):
             self.changed = True
             self.fill(select=user)
 
+    def tidy(self):
+        """INFO: switch off the channels that look broken or quiet (after asking)."""
+        flagged = self.store.flagged()
+        if not flagged:
+            self.say(_("All switched-on channels look fine"))
+            return
+        lines = "\n".join("@%s: %s" % (c["username"], reason) for c, _state, reason in flagged[:8])
+        self.session.openWithCallback(lambda yes: self._tidy(yes, [c["username"] for c, _state, _why in flagged]),
+                                      MessageBox, _("These channels look broken or quiet:\n%s\n\nSwitch them off?")
+                                      % lines, MessageBox.TYPE_YESNO)
+
+    def _tidy(self, yes, users):
+        if not yes:
+            return
+        off = self.web_tidy(users)
+        self.say(_("Switched off %d channel%s") % (off, "s" if off != 1 else ""))
+
+    def web_tidy(self, users=None):
+        """Switch off the flagged channels (all of them, or the ones named)."""
+        off = 0
+        for c, _state, _why in self.store.flagged():
+            if (users is None or c["username"] in users) and self.store.toggle(c["username"]):
+                off += 1
+        if off:
+            self.changed = True
+            self.fill()
+        return off
+
     def togglePreferred(self):
         user = self.selected()
         if user and self.store.toggle_preferred(user):
             self.changed = True
-            self.say(("@%s is preferred: its videos come first in For You" if self.store.get(user)["preferred"]
-                      else "@%s is no longer preferred") % user)
+            self.say((_("@%s is preferred: its videos come first in For You") if self.store.get(user)["preferred"]
+                      else _("@%s is no longer preferred")) % user)
             self.fill(select=user)
 
     def moveUp(self):
@@ -233,13 +273,13 @@ class ChannelsScreen(Screen):
         user = self.selected()
         if user:
             self.session.openWithCallback(lambda yes: self._removeConfirmed(yes, user), MessageBox,
-                                          "Remove @%s from SimplyScores?" % user, MessageBox.TYPE_YESNO)
+                                          _("Remove @%s from SimplyScores?") % user, MessageBox.TYPE_YESNO)
 
     def _removeConfirmed(self, yes, user):
         if yes and self.store.remove(user):
             self.feed.forget(user)
             self.changed = True
-            self.say("Removed @%s" % user)
+            self.say(_("Removed @%s") % user)
             self.fill()
 
     def rename(self):
@@ -247,7 +287,7 @@ class ChannelsScreen(Screen):
         c = user and self.store.get(user)
         if c:
             self.session.openWithCallback(lambda text: self._renamed(user, text), VirtualKeyBoard,
-                                          title="Display name for @%s" % user, text=c["name"])
+                                          title=_("Display name for @%s") % user, text=c["name"])
 
     def _renamed(self, user, value):
         text = keyboard_text(value)
@@ -276,14 +316,14 @@ class ChannelsScreen(Screen):
         self.web_failed = [f for f in self.web_failed if f[0] != user]
         if user and self.store.add(user):
             self.changed = True
-            self.say("Added @%s" % user)
+            self.say(_("Added @%s") % user)
             self.fill(select=user)
 
     def web_remove(self, user):
         if self.alive and self.store.remove(user):
             self.feed.forget(user)
             self.changed = True
-            self.say("Removed @%s" % user)
+            self.say(_("Removed @%s") % user)
             self.fill()
 
     def web_prefer(self, user):
@@ -299,7 +339,7 @@ class ChannelsScreen(Screen):
     # -- adding: pick a suggestion, type names or paste links, then verify each on TikTok
     def add(self):
         if self.checking:
-            self.say("Still checking channels, one moment...")
+            self.say(_("Still checking channels, one moment..."))
             return
         self.session.openWithCallback(self._addChosen, AddChannelScreen, self.store,
                                       self.page.url if self.page else None)
@@ -310,7 +350,7 @@ class ChannelsScreen(Screen):
         kind, value = choice
         if kind == "type":
             self.session.openWithCallback(self._entered, VirtualKeyBoard,
-                                          title="TikTok username or link (several: separate with commas)",
+                                          title=_("TikTok username or link (several: separate with commas)"),
                                           text="")
         elif kind == "users" and value:
             self._addText(",".join(value), False)
@@ -326,23 +366,23 @@ class ChannelsScreen(Screen):
 
     def _addText(self, text, from_web):
         text = text.strip()
-        hint = ("\n\nYou can also add channels from your phone or PC:\n%s" % self.page.url) if self.page else ""
+        hint = (_("\n\nYou can also add channels from your phone or PC:\n%s") % self.page.url) if self.page else ""
         if not text:
-            self.tell("The keyboard sent back no text." + hint, from_web, MessageBox.TYPE_INFO)
+            self.tell(_("The keyboard sent back no text.") + hint, from_web, MessageBox.TYPE_INFO)
             return
         entries, rejected = parse_channel_input(text)
         if not entries:
-            self.tell("'%s' is not a valid TikTok username or link." % text[:60] + hint, from_web,
+            self.tell(_("'%s' is not a valid TikTok username or link.") % text[:60] + hint, from_web,
                       MessageBox.TYPE_ERROR)
             return
         known = [v for k, v in entries if k == "user" and self.store.get(v)]
         todo = [(k, v) for k, v in entries if not (k == "user" and self.store.get(v))]
         if not todo:
-            self.tell("@%s is already in your list." % known[0] if len(known) == 1 else
-                      "All %d channels are already in your list." % len(known), from_web, MessageBox.TYPE_INFO)
+            self.tell(_("@%s is already in your list.") % known[0] if len(known) == 1 else
+                      _("All %d channels are already in your list.") % len(known), from_web, MessageBox.TYPE_INFO)
             return
         if self.checking:
-            self.tell("Still checking other channels, try again in a moment.", from_web, MessageBox.TYPE_INFO)
+            self.tell(_("Still checking other channels, try again in a moment."), from_web, MessageBox.TYPE_INFO)
             return
         self.checking = True
         self.from_web = from_web
@@ -350,8 +390,8 @@ class ChannelsScreen(Screen):
             self.web_failed = []
         self.batch = {"size": len(entries) + len(rejected), "added": [], "known": known, "failed": [],
                       "unread": [], "rejected": rejected}
-        self.say("Checking %s on TikTok..." % (("@" + todo[0][1]) if todo[0][0] == "user" and len(todo) == 1
-                                               else "%d channels" % len(todo)))
+        self.say(_("Checking %s on TikTok...") % (("@" + todo[0][1]) if todo[0][0] == "user" and len(todo) == 1
+                                               else _("%d channels") % len(todo)))
         have = set(c["username"] for c in self.store.channels)
         worker = threading.Thread(target=self._checkAll, args=(todo, have))
         worker.daemon = True
@@ -415,16 +455,16 @@ class ChannelsScreen(Screen):
             return
         lines = []
         if b["added"]:
-            lines.append("Added %d: %s" % (len(b["added"]), ", ".join("@" + u for u, _ in b["added"])))
+            lines.append(_("Added %d: %s") % (len(b["added"]), ", ".join("@" + u for u, _ in b["added"])))
         if b["known"]:
-            lines.append("Already in your list: " + ", ".join("@" + u for u in b["known"]))
+            lines.append(_("Already in your list: ") + ", ".join("@" + u for u in b["known"]))
         if b["failed"]:
-            lines.append("Couldn't verify: " + ", ".join("@%s (%s)" % (u, _short_error(e)) for u, e in b["failed"]))
+            lines.append(_("Couldn't verify: ") + ", ".join("@%s (%s)" % (u, _short_error(e)) for u, e in b["failed"]))
         if b["unread"]:
-            lines.append("Couldn't read: " + ", ".join("%s (%s)" % (short_link(link), _short_error(e))
+            lines.append(_("Couldn't read: ") + ", ".join("%s (%s)" % (short_link(link), _short_error(e))
                                                       for link, e in b["unread"]))
         if b["rejected"]:
-            lines.append("Not a username or link: " + ", ".join("'%s'" % r[:30] for r in b["rejected"]))
+            lines.append(_("Not a username or link: ") + ", ".join("'%s'" % r[:30] for r in b["rejected"]))
         summary = "\n".join(lines)
         if from_web:
             self.web_failed = list(b["failed"])
@@ -434,7 +474,7 @@ class ChannelsScreen(Screen):
         if b["failed"]:
             self.pending_add = [u for u, _ in b["failed"]]
             self.session.openWithCallback(self._addAnyway, MessageBox, summary +
-                                          "\n\nAdd the channels that couldn't be verified anyway?",
+                                          _("\n\nAdd the channels that couldn't be verified anyway?"),
                                           MessageBox.TYPE_YESNO)
         else:
             self.session.open(MessageBox, summary, MessageBox.TYPE_INFO, timeout=15)
@@ -442,28 +482,28 @@ class ChannelsScreen(Screen):
     def _finishedOne(self, b, from_web):
         if b["added"]:
             user, info = b["added"][0]
-            note = "  (private account: videos may not load)" if info.get("private") else ""
-            self.say("Added @%s - %s, %s followers (checked via %s)%s" % (
+            note = _("  (private account: videos may not load)") if info.get("private") else ""
+            self.say(_("Added @%s - %s, %s followers (checked via %s)%s") % (
                 user, info["name"], fmt_count(info.get("followers") or 0),
                 SOURCE_NAMES.get(info.get("source"), "?"), note))
         elif b["known"]:
             self.say("")
-            self.tell("@%s is already in your list." % b["known"][0], from_web, MessageBox.TYPE_INFO)
+            self.tell(_("@%s is already in your list.") % b["known"][0], from_web, MessageBox.TYPE_INFO)
         elif b["failed"]:
             user, err = b["failed"][0]
             if from_web:
                 self.web_failed = [(user, err)]
-                self.say("Couldn't verify @%s: %s" % (user, err.replace(" | ", "; ")))
+                self.say(_("Couldn't verify @%s: %s") % (user, err.replace(" | ", "; ")))
                 return
             self.say("")
             self.pending_add = [user]
             self.session.openWithCallback(self._addAnyway, MessageBox,
-                                          "Couldn't verify @%s:\n%s\n\nAdd it anyway?"
+                                          _("Couldn't verify @%s:\n%s\n\nAdd it anyway?")
                                           % (user, err.replace(" | ", "\n")), MessageBox.TYPE_YESNO)
         elif b["unread"]:
             link, err = b["unread"][0]
             self.say("")
-            self.tell("Couldn't find the channel behind %s:\n%s" % (short_link(link), err.replace(" | ", "\n")),
+            self.tell(_("Couldn't find the channel behind %s:\n%s") % (short_link(link), err.replace(" | ", "\n")),
                       from_web, MessageBox.TYPE_ERROR)
 
     def _addAnyway(self, yes):
@@ -471,7 +511,7 @@ class ChannelsScreen(Screen):
         added = [u for u in users if yes and self.store.add(u)]
         if added:
             self.changed = True
-            self.say("Added " + ", ".join("@" + u for u in added))
+            self.say(_("Added ") + ", ".join("@" + u for u in added))
             self.fill(select=added[-1])
 
     def exit(self):
@@ -489,16 +529,16 @@ class LibraryScreen(Screen):
         self.index = index
         self.prev_visit = prev_visit
         self.arabic_fix = config.plugins.simplyscores.arabic_fix.value
-        self["title"] = Label("%s - %d videos" % (tab_name, len(items)))
-        self["subtitle"] = Label("Newest first. Highlighted times are new since your last visit.")
+        self["title"] = Label(_("%s - %d videos") % (tab_name, len(items)))
+        self["subtitle"] = Label(_("Newest first. Highlighted times are new since your last visit."))
         self["list"] = MCList((28, 22), 84)
-        self["hint"] = Label("OK play   UP/DOWN move   LEFT/RIGHT page   EXIT back")
+        self["hint"] = Label(_("OK play   UP/DOWN move   LEFT/RIGHT page   EXIT back"))
         self["actions"] = ActionMap(["OkCancelActions"], {"ok": self.choose, "cancel": self.cancel}, -1)
         self.onLayoutFinish.append(self.fill)
 
     def entry(self, i, v):
         new = v.get("created", 0) > (self.prev_visit or time.time() - 86400)
-        title = v.get("title") or " ".join(v.get("tags") or []) or "Match video"
+        title = v.get("title") or " ".join(v.get("tags") or []) or _("Match video")
         rtl = is_rtl(title)
         if self.arabic_fix:
             title = fix_bidi(title)
@@ -531,30 +571,36 @@ class SettingsScreen(ConfigListScreen, Screen):
         self.league = league
         cfg = config.plugins.simplyscores
         entries = [
-            getConfigListEntry("Video source", cfg.source),
-            getConfigListEntry("Video player", cfg.player),
-            getConfigListEntry("Video codec", cfg.codec),
-            getConfigListEntry("Sound", cfg.audio),
-            getConfigListEntry("Prefer HD streams", cfg.hd),
-            getConfigListEntry("When a video ends", cfg.on_end),
-            getConfigListEntry("Show videos from", cfg.max_age),
-            getConfigListEntry("Videos fetched per channel", cfg.per_channel),
-            getConfigListEntry("Check channels for new videos every", cfg.cache_minutes),
-            getConfigListEntry("Live scores panel", cfg.show_scores),
-            getConfigListEntry("Show hashtags", cfg.show_hashtags),
-            getConfigListEntry("Hide side panels for landscape videos", cfg.landscape_clean),
-            getConfigListEntry("Fix Arabic text (only if letters look broken)", cfg.arabic_fix),
-            getConfigListEntry("Goal alerts while watching", cfg.goal_alerts),
-            getConfigListEntry("Check GitHub for plugin updates once a day", cfg.update_check),
+            getConfigListEntry(_("Language"), cfg.language),
+            getConfigListEntry(_("Video source"), cfg.source),
+            getConfigListEntry(_("Video player"), cfg.player),
+            getConfigListEntry(_("Video codec"), cfg.codec),
+            getConfigListEntry(_("Sound"), cfg.audio),
+            getConfigListEntry(_("Prefer HD streams"), cfg.hd),
+            getConfigListEntry(_("When a video ends"), cfg.on_end),
+            getConfigListEntry(_("Show videos from"), cfg.max_age),
+            getConfigListEntry(_("Videos fetched per channel"), cfg.per_channel),
+            getConfigListEntry(_("Check channels for new videos every"), cfg.cache_minutes),
+            getConfigListEntry(_("Show the same clip from several channels once"), cfg.dedupe),
+            getConfigListEntry(_("Hide clips I have watched"), cfg.skip_watched),
+            getConfigListEntry(_("Hide clips shorter than"), cfg.min_len),
+            getConfigListEntry(_("Hide clips longer than"), cfg.max_len),
+            getConfigListEntry(_("Only clips that look like football"), cfg.football_only),
+            getConfigListEntry(_("Live scores panel"), cfg.show_scores),
+            getConfigListEntry(_("Show hashtags"), cfg.show_hashtags),
+            getConfigListEntry(_("Hide side panels for landscape videos"), cfg.landscape_clean),
+            getConfigListEntry(_("Fix Arabic text (only if letters look broken)"), cfg.arabic_fix),
+            getConfigListEntry(_("Goal alerts while watching"), cfg.goal_alerts),
+            getConfigListEntry(_("Check GitHub for plugin updates once a day"), cfg.update_check),
         ]
         ConfigListScreen.__init__(self, entries, session=session)
-        self["title"] = Label("SimplyScores settings")
-        self["subtitle"] = Label("LEFT/RIGHT change a value. Players 5001/5002 need ServiceApp.")
-        self["hint"] = Label("Channels: BLUE in the feed.  Leagues: /etc/enigma2/simplyscores.json")
-        self["key_red"] = Label("Cancel")
-        self["key_green"] = Label("Save")
-        self["key_yellow"] = Label("Connection test" if sources else "")
-        self["key_blue"] = Label("" if transcode.ffmpeg_path() else "Install ffmpeg")
+        self["title"] = Label(_("SimplyScores settings"))
+        self["subtitle"] = Label(_("LEFT/RIGHT change a value. Players 5001/5002 need ServiceApp."))
+        self["hint"] = Label(_("Channels: BLUE in the feed.  Leagues: /etc/enigma2/simplyscores.json"))
+        self["key_red"] = Label(_("Cancel"))
+        self["key_green"] = Label(_("Save"))
+        self["key_yellow"] = Label(_("Connection test") if sources else "")
+        self["key_blue"] = Label("" if transcode.ffmpeg_path() else _("Install ffmpeg"))
         self["setup_actions"] = ActionMap(["OkCancelActions", "ColorActions"], {
             "ok": self.save,
             "green": self.save,
@@ -573,12 +619,12 @@ class SettingsScreen(ConfigListScreen, Screen):
         if transcode.ffmpeg_path():
             return
         from Screens.Console import Console
-        self.session.openWithCallback(self._ffmpegDone, Console, title="Installing ffmpeg",
+        self.session.openWithCallback(self._ffmpegDone, Console, title=_("Installing ffmpeg"),
                                       cmdlist=["opkg update", "opkg install ffmpeg"])
 
     def _ffmpegDone(self, *args):
         transcode.reset()
-        self["key_blue"].setText("" if transcode.ffmpeg_path() else "Install ffmpeg")
+        self["key_blue"].setText("" if transcode.ffmpeg_path() else _("Install ffmpeg"))
 
     def save(self):
         for entry in self["config"].list:
@@ -605,12 +651,12 @@ class DiagnoseScreen(Screen):
         self.lines = []
         self.running = False
         self.alive = True
-        self["title"] = Label("Connection test")
-        self["subtitle"] = Label("What each server answers this box (test channel @%s)" % username)
+        self["title"] = Label(_("Connection test"))
+        self["subtitle"] = Label(_("What each server answers this box (test channel @%s)") % username)
         self["text"] = ScrollLabel("")
         self["hint"] = Label("")
-        self["key_red"] = Label("Close")
-        self["key_green"] = Label("Run again")
+        self["key_red"] = Label(_("Close"))
+        self["key_green"] = Label(_("Run again"))
         self["key_yellow"] = Label("")
         self["key_blue"] = Label("")
         self["actions"] = ActionMap(["OkCancelActions", "ColorActions", "DirectionActions"], {
@@ -634,8 +680,8 @@ class DiagnoseScreen(Screen):
             return
         self.running = True
         self.lines = []
-        self["text"].setText("Testing, this can take a minute...")
-        self["hint"].setText("Running...")
+        self["text"].setText(_("Testing, this can take a minute..."))
+        self["hint"].setText(_("Running..."))
         worker = threading.Thread(target=self._work)
         worker.daemon = True
         worker.start()
@@ -647,7 +693,7 @@ class DiagnoseScreen(Screen):
                          lambda line: reactor.callFromThread(self._line, line), VERSION,
                          sound=lambda: config.plugins.simplyscores.audio.value)
         except Exception as e:
-            reactor.callFromThread(self._line, "The test stopped with an error: %s" % e)
+            reactor.callFromThread(self._line, _("The test stopped with an error: %s") % e)
         reactor.callFromThread(self._done)
 
     def _line(self, line):
@@ -658,4 +704,4 @@ class DiagnoseScreen(Screen):
     def _done(self):
         self.running = False
         if self.alive:
-            self["hint"].setText("UP/DOWN scroll.  Report saved as " + diagnose.report_path())
+            self["hint"].setText(_("UP/DOWN scroll.  Report saved as ") + diagnose.report_path())

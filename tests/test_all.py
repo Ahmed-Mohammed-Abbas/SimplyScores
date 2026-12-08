@@ -421,8 +421,8 @@ check(type(menu).__name__ == "PluginMenu" and [r[0] for r in menu["list"].list] 
 menu["list"].moveToIndex(1)
 menu["actions"].actions["ok"]()
 st = session.dialogs[-1]
-check(isinstance(st, SettingsScreen) and len(st["config"].list) == 15 and st["config"].list[0][1] is cfg.source,
-      "menu > settings, video source first")
+check(isinstance(st, SettingsScreen) and len(st["config"].list) == 21 and st["config"].list[0][1] is cfg.language and st["config"].list[1][1] is cfg.source,
+      "menu > settings, language first")
 st["setup_actions"].actions["yellow"]()
 diag = session.dialogs[-1]
 check(isinstance(diag, DiagnoseScreen) and diag.unskinned == [], "YELLOW opens the connection test")
