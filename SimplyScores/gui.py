@@ -142,9 +142,11 @@ FEED_SKIN = scale_skin("""
 	<widget name="tab_cur" position="656,18" size="608,54" font="Regular;34" halign="center" valign="center" noWrap="1" foregroundColor="#ffffff" zPosition="4" %(shadow)s />
 	<widget name="tab_line" position="930,74" size="60,5" backgroundColor="#ffffff" zPosition="4" />
 	<widget name="tab_side" position="656,84" size="608,32" font="Regular;22" halign="center" valign="center" noWrap="1" foregroundColor="#d8d8d8" zPosition="4" %(shadow)s />
-	<widget name="pill" position="860,126" size="200,40" font="Regular;22" halign="center" valign="center" foregroundColor="#ffffff" backgroundColor="#fe2c55" zPosition="4" />
-	<widget name="goal_toast" position="676,150" size="568,104" font="Regular;26" halign="center" valign="center" foregroundColor="#ffffff" backgroundColor="#00fe2c55" zPosition="6" />
-	<widget name="center_msg" position="680,430" size="560,220" font="Regular;26" halign="center" valign="center" foregroundColor="#ffffff" backgroundColor="#50000000" zPosition="5" />
+	<widget name="pill" position="1640,104" size="240,40" font="Regular;22" halign="center" valign="center" foregroundColor="#ffffff" backgroundColor="#fe2c55" zPosition="4" />
+	<!-- pop-ups sit in the side columns, never over the video: goal/kick-off alerts over the
+	     scores card, messages over the Up next card -->
+	<widget name="goal_toast" position="24,24" size="608,104" font="Regular;26" halign="center" valign="center" foregroundColor="#ffffff" backgroundColor="#00fe2c55" zPosition="6" />
+	<widget name="center_msg" position="1428,96" size="468,464" font="Regular;26" halign="center" valign="center" foregroundColor="#ffffff" backgroundColor="#00181818" zPosition="5" />
 	<widget name="pause_icon" pixmap="{icons}/play_big.png" position="900,480" size="120,120" alphatest="blend" zPosition="5" />
 	<widget name="progress" position="656,1068" size="608,8" foregroundColor="#ffffff" backgroundColor="#b0ffffff" borderWidth="0" zPosition="4" />
 
