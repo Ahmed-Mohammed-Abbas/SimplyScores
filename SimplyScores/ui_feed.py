@@ -40,7 +40,8 @@ PIXMAPS = ("cover", "avatar", "follow_icon", "like_icon", "comment_icon", "share
            "nav_right")
 UPNEXT_ROWS = 2
 MATCH_FRESH = 120
-REMIND_BEFORE = 600           # kick-off reminders pop up this long before (s)             # match highlights: channels re-read when older than this (s)
+REMIND_BEFORE = 600
+AUTO_JUMP_GRACE = 4           # s: after this, the first update no longer switches the clip           # kick-off reminders pop up this long before (s)             # match highlights: channels re-read when older than this (s)
 # pop-ups of the image's InfoBar that must not cover the feed (seek bar, PVR/timeshift state)
 OVERLAY_RE = re.compile(r"pvrstate|seekstate|seekbar|seek_?popup|timeshiftstate|ptsseek|infobarseek|movieplayerstate",
                         re.I)
@@ -101,7 +102,9 @@ class SimplyScoresFeed(Screen):
         self.refreshing = False
         self.jump_top = True         # jump to the newest clip when the first update lands
         self.resume_pending = True   # ...the newest one not watched yet
+        self.auto_jump = True        # that jump was not asked for: never cut a clip being watched
         self.watched = clipfilter.Watched()
+        self.watched_at_open = set(self.watched.ids)   # clips marked watched today don't move the start
         self.marked = None
         self.ticks = 0
         self.seen_top = 0            # newest upload time the viewer has reached
@@ -330,7 +333,7 @@ class SimplyScoresFeed(Screen):
         clips = [v for v in clips if v["id"] == keep_id or
                  clipfilter.keep(v, min_len, max_len, cfg.football_only.value and not self.match)]
         if several and cfg.dedupe.value:
-            clips = clipfilter.dedupe(clips, self.store.preferred())
+            clips = clipfilter.dedupe(clips, self.store.preferred(), keep_id)
         else:
             for v in clips:
                 v["repeats"] = 0
@@ -341,11 +344,19 @@ class SimplyScoresFeed(Screen):
         return clips
 
     def startIndex(self):
-        """Where the feed opens: the newest clip not watched yet (the top when all are)."""
+        """Where the feed opens: the newest clip not watched before this visit (the top when
+        all were). Clips watched during this visit don't count: the clip playing now gets
+        marked after 15 s and must not push the start past itself."""
         for i, v in enumerate(self.clips):
-            if v["id"] not in self.watched:
+            if v["id"] not in self.watched_at_open:
                 return i
         return 0
+
+    def watchingFor(self):
+        """Seconds the current clip has been on screen (0 while it is still loading)."""
+        if not self.playing or self.waiting or not self.started:
+            return 0
+        return time.time() - self.started
 
     def updateAll(self):
         self.updatePost()
@@ -1002,6 +1013,7 @@ class SimplyScoresFeed(Screen):
     def startRefresh(self, force=False, max_age=None, jump_top=False):
         if jump_top:
             self.jump_top = True
+            self.auto_jump = False     # asked for (RED, UP at the top): jump even while playing
         if self.refreshing:
             return
         users = self.store.usernames()
@@ -1109,12 +1121,15 @@ class SimplyScoresFeed(Screen):
 
     def finishRefresh(self):
         target = self.startIndex() if self.resume_pending else 0
+        if self.jump_top and self.auto_jump and self.watchingFor() > AUTO_JUMP_GRACE:
+            self.jump_top = False      # the viewer is watching a clip: new ones wait above it (pill)
+            playlog("first update: %d clips, kept the clip being watched" % len(self.clips))
         if self.jump_top and self.clips and self.index != target:
             self.index = target
             self.updateAll()
             self.schedulePlay(100)
-        if self.jump_top:
-            self.resume_pending = False
+        self.resume_pending = False
+        self.auto_jump = False
         self.jump_top = False
         users = self.store.usernames()
         failed = [u for u in users if u in self.feed.errors]

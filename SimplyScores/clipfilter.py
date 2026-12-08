@@ -88,7 +88,7 @@ def same_clip(a, b, wa=None, wb=None):
     return len(wa & wb) >= SAME_WORDS * len(wa | wb)
 
 
-def dedupe(videos, preferred=()):
+def dedupe(videos, preferred=(), keep_id=None):
     """One clip per group of repeats (newest-first list in, same order out). The one kept is
     from a preferred channel if any, else the most played; it carries "repeats": how many
     other channels posted it."""
@@ -109,7 +109,8 @@ def dedupe(videos, preferred=()):
             groups.append([len(groups), [v], [w]])
     out = []
     for _, members, _ in groups:
-        best = max(members, key=lambda m: (m.get("user") in preferred, m.get("plays") or 0, m.get("likes") or 0))
+        best = max(members, key=lambda m: (m["id"] == keep_id,          # the clip playing stays
+                                           m.get("user") in preferred, m.get("plays") or 0, m.get("likes") or 0))
         best["repeats"] = len(members) - 1     # the clip dicts are the feed's own: links stay on them
         out.append(best)
     return out

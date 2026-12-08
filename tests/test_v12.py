@@ -63,6 +63,7 @@ check([v["id"] for v in out] == ["r2", "r4", "r5"], "one clip per repeat group (
 check(out[0]["repeats"] == 2 and out[1]["repeats"] == 0, "kept clip knows how many channels repeated it")
 out = clipfilter.dedupe(vids, preferred={"ch3"})
 check(out[0]["id"] == "r3", "a preferred channel's copy is the one kept")
+check(clipfilter.dedupe(vids, keep_id="r1")[0]["id"] == "r1", "the clip playing is the copy kept")
 check(len(clipfilter.dedupe([clip("s1", "ch1", same, NOW, 30), clip("s2", "ch1", same, NOW - 60, 30)])) == 2,
       "the same channel posting twice is not merged")
 
@@ -185,6 +186,26 @@ session.nav.service.pos = 20 * 90000
 fire(scr.tickTimer)
 check(scr.clips[scr.index]["id"] in scr.watched and not scr["watched_badge"].visible,
       "played clip marked watched, without a badge while it plays")
+# the first update after opening must not cut the clip being watched
+import time as _time  # noqa: E402
+playing_id = scr.clips[scr.index]["id"]
+scr.jump_top, scr.auto_jump, scr.resume_pending = True, True, True
+scr.started, scr.waiting = _time.time() - 20, False
+scr.finishRefresh()
+check(scr.clips[scr.index]["id"] == playing_id, "first update keeps the clip being watched (no jump)")
+scr.jump_top, scr.auto_jump, scr.resume_pending = True, True, True
+scr.started, scr.waiting = _time.time(), True
+scr.finishRefresh()
+check(scr.index == scr.startIndex() and scr.clips[scr.index]["id"] not in scr.watched_at_open,
+      "while a clip is still loading the first update may move to the newest unwatched clip")
+check(playing_id not in scr.watched_at_open, "clips watched during this visit don't move the start")
+scr.index = 3
+scr.updateAll()
+scr.started, scr.waiting = _time.time() - 20, False
+scr.startRefresh(jump_top=True)
+settle(lambda: not scr.refreshing, 30)
+check(scr.index == 0, "RED / UP at the top still jumps to the newest clip while playing")
+
 cfg.skip_watched.value = True
 scr.rebuild()
 check(all(c["id"] not in scr.watched or c["id"] == scr.current()["id"] for c in scr.clips), "watched clips hidden when asked")
